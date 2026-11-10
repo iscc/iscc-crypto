@@ -1,0 +1,83 @@
+---
+# Git hooks run by prek (drop-in pre-commit replacement, https://github.com/j178/prek).
+# Install once: uv run prek install && uv run prek install --hook-type pre-push
+# Check everything: uv run prek run --all-files (CI runs the pre-commit stage the same way)
+# Python tools run through `uv run`, so their versions come from uv.lock.
+repos:
+  # File hygiene
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: fix-byte-order-marker
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-added-large-files
+        args: [--maxkb=256]
+        exclude: ^uv\.lock$
+      - id: detect-private-key
+
+  - repo: local
+    hooks:
+      # Pre-commit hooks (fast, auto-fix)
+      - id: ruff-check
+        name: Ruff linting
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+        stages: [pre-commit]
+      - id: ruff-format
+        name: Ruff formatting
+        entry: uv run ruff format
+        language: system
+        types: [python]
+        stages: [pre-commit]
+      - id: mdformat
+        name: Markdown formatting
+        entry: uv run mdformat --number --wrap 112 --end-of-line lf
+        language: system
+        types: [markdown]
+        stages: [pre-commit]
+      # Runs after mdformat so the docs copies match the formatted sources
+      - id: build-docs
+        name: Copy README and CHANGELOG to docs
+        entry: uv run python -m tests.build_docs
+        language: system
+        files: ^(README\.md|CHANGELOG\.md|docs/index\.md|docs/changelog\.md)$
+        stages: [pre-commit]
+        pass_filenames: false
+      - id: uv-lock
+        name: Lock file up to date
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        stages: [pre-commit]
+        pass_filenames: false
+
+      # Pre-push hooks (thorough quality gates)
+      - id: security
+        name: Security scan (bandit)
+        entry: uv run bandit -r iscc_crypto -q
+        language: system
+        always_run: true
+        stages: [pre-push]
+        pass_filenames: false
+      - id: complexity
+        name: Complexity check (Ruff C901)
+        entry: uv run ruff check --select C901 iscc_crypto
+        language: system
+        always_run: true
+        stages: [pre-push]
+        pass_filenames: false
+      - id: pytest
+        name: Tests with 100% coverage
+        entry: uv run pytest --cov=iscc_crypto --cov-fail-under=100
+        language: system
+        always_run: true
+        stages: [pre-push]
+        pass_filenames: false

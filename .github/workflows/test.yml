@@ -10,6 +10,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install UV
+        uses: astral-sh/setup-uv@v10
+
+      - name: Run prek hooks
+        run: uv run prek run --all-files --show-diff-on-failure
+
   tests:
     strategy:
       fail-fast: false
