@@ -1,20 +1,21 @@
 """Full test coverage for the iscc_crypto.resolve module."""
 
 import asyncio
+
 import pytest
 
 from iscc_crypto.resolve import (
+    NetworkError,
+    NiquestsHttpClient,
+    ResolutionError,
+    build_did_web_url,
     resolve,
     resolve_async,
     resolve_did_key,
     resolve_did_web,
     resolve_url,
     validate_cid,
-    build_did_web_url,
     validate_did_doc,
-    NetworkError,
-    ResolutionError,
-    NiquestsHttpClient,
 )
 
 
@@ -645,8 +646,9 @@ async def test_resolve_did_web_network_error_with_mock():
 @pytest.mark.asyncio
 async def test_niquests_http_client_json_decode_error():
     """Test NiquestsHttpClient propagates JSON decode errors."""
-    from iscc_crypto.resolve import NiquestsHttpClient
     import niquests
+
+    from iscc_crypto.resolve import NiquestsHttpClient
 
     client = NiquestsHttpClient()
 
@@ -675,8 +677,9 @@ async def test_niquests_http_client_json_decode_error():
 @pytest.mark.asyncio
 async def test_niquests_http_client_request_error():
     """Test NiquestsHttpClient propagates request errors."""
-    from iscc_crypto.resolve import NiquestsHttpClient
     import niquests
+
+    from iscc_crypto.resolve import NiquestsHttpClient
 
     client = NiquestsHttpClient()
 

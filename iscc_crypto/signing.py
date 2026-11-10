@@ -1,18 +1,17 @@
 from copy import deepcopy
 from enum import Enum
 from hashlib import sha256
+
 import base58
-from iscc_crypto.keys import KeyPair
 import jcs
 
-
 __all__ = [
+    "ISCC_SIG_VERSION",
     "SigType",
-    "sign_vc",
+    "create_signature_payload",
     "sign_json",
     "sign_raw",
-    "create_signature_payload",
-    "ISCC_SIG_VERSION",
+    "sign_vc",
 ]
 
 

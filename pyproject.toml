@@ -87,6 +87,13 @@ line-length = 112
 [tool.ruff.format]
 line-ending = "lf"
 
+[tool.ruff.lint]
+# Broad `except Exception` is deliberate: verify functions turn any failure into a VerificationResult
+ignore = ["BLE001"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 16
+
 [tool.black]
 line-length = 112
 preview = true

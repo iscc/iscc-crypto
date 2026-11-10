@@ -1,5 +1,5 @@
-# -*- coding: utf-8 -*-
 import pytest
+
 from iscc_crypto.nonce import create_nonce, decode_node_id
 
 

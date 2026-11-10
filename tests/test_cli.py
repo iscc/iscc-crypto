@@ -1,10 +1,11 @@
 """Tests for CLI functionality."""
 
 import json
-from click.testing import CliRunner
 from pathlib import Path
 
-from iscc_crypto.cli import main, get_config_dir
+from click.testing import CliRunner
+
+from iscc_crypto.cli import get_config_dir, main
 
 
 def test_main_help():
@@ -347,8 +348,9 @@ def test_save_files_chmod_oserror():
 
     with runner.isolated_filesystem():
         # Mock get_config_dir to return current directory
-        import iscc_crypto.cli
         from unittest.mock import patch
+
+        import iscc_crypto.cli
 
         original_get_config_dir = iscc_crypto.cli.get_config_dir
         iscc_crypto.cli.get_config_dir = lambda: Path(".")
@@ -379,8 +381,9 @@ def test_save_files_chmod_notimplementederror():
 
     with runner.isolated_filesystem():
         # Mock get_config_dir to return current directory
-        import iscc_crypto.cli
         from unittest.mock import patch
+
+        import iscc_crypto.cli
 
         original_get_config_dir = iscc_crypto.cli.get_config_dir
         iscc_crypto.cli.get_config_dir = lambda: Path(".")
@@ -453,7 +456,7 @@ def test_keygen_with_domain():
     assert len(doc["verificationMethod"]) == 1
 
     # Extract public key from the output comments for verification
-    pubkey_line = [line for line in output_lines if line.startswith("# Public Key:")][0]
+    pubkey_line = next(line for line in output_lines if line.startswith("# Public Key:"))
     pubkey = pubkey_line.split(":", 1)[1].strip()
 
     # Check verification method uses public key as ID
@@ -1322,7 +1325,7 @@ def test_verify_identity_mismatch():
             keypair = key_generate(controller="did:web:example.com", key_id="iscc")
 
             # Sign manually to ensure controller is included
-            from iscc_crypto.signing import sign_json, SigType
+            from iscc_crypto.signing import SigType, sign_json
 
             signed_json = sign_json(test_json, keypair, SigType.IDENTITY_BOUND)
 

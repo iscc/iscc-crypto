@@ -24,15 +24,14 @@ import niquests
 
 from iscc_crypto.keys import pubkey_decode
 
-
 __all__ = [
+    "HttpClient",
+    "NiquestsHttpClient",
+    "build_did_web_url",
     "resolve",
     "resolve_async",
     "validate_cid",
-    "build_did_web_url",
     "validate_did_doc",
-    "HttpClient",
-    "NiquestsHttpClient",
 ]
 
 

@@ -1,5 +1,5 @@
-import pytest
 import base58
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -137,8 +137,9 @@ def test_key_from_platform_missing(monkeypatch):
 def test_key_from_platform_success(tmp_path, monkeypatch):
     # type: (object, object) -> None
     """Test successful loading from platform directory."""
-    import platformdirs
     import json
+
+    import platformdirs
 
     # Create test keypair data
     test_dir = tmp_path / "iscc-crypto"

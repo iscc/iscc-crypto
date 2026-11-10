@@ -1,5 +1,6 @@
 import base58
 import pytest
+
 from iscc_crypto.keys import key_generate
 from iscc_crypto.signing import sign_raw
 
@@ -40,7 +41,7 @@ def test_sign_raw_large_payload(test_keypair):
 
 def test_sign_raw_unicode_payload(test_keypair):
     """Test signing unicode string converted to bytes."""
-    payload = "Hello 世界".encode("utf-8")
+    payload = "Hello 世界".encode()
     signature = sign_raw(payload, test_keypair)
     assert signature.startswith("z")
     # Verify decoded signature length is 64 bytes (Ed25519 signature size)

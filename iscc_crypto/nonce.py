@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Cryptographic nonce generation for ISCC notarization protocol.
 
@@ -7,7 +6,6 @@ nonces are 128-bit values with an embedded 12-bit node identifier for routing an
 """
 
 import secrets
-
 
 __all__ = ["create_nonce", "decode_node_id"]
 

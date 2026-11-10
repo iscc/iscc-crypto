@@ -1,4 +1,5 @@
 import pytest
+
 import iscc_crypto as icr
 
 TEST_KEY = icr.KeyPair(

@@ -1,8 +1,8 @@
 """ISCC Signate Examples / Test Vectorss"""
 
 import json
+
 import iscc_crypto as icr
-import jcs
 
 ISCC = "ISCC:KACYPXW445FTYNJ3CYSXHAFJMA2HUWULUNRFE3BLHRSCXYH2M5AEGQY"
 PUBLIC_KEY = "z6MkpFpVngrAUTSY6PagXa1x27qZqgdmmy3ZNWSBgyFSvBSx"

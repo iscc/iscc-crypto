@@ -3,14 +3,15 @@
 import json
 import stat
 from pathlib import Path
+
 import click
 import platformdirs
-from iscc_crypto.keys import key_generate, KeyPair, key_from_secret
-from iscc_crypto.resolve import resolve, build_did_web_url
-from iscc_crypto.signing import sign_json, SigType
-from iscc_crypto.verifying import verify_json
-from iscc_crypto import __version__
 
+from iscc_crypto import __version__
+from iscc_crypto.keys import KeyPair, key_from_secret, key_generate
+from iscc_crypto.resolve import build_did_web_url, resolve
+from iscc_crypto.signing import SigType, sign_json
+from iscc_crypto.verifying import verify_json
 
 APP_NAME = "iscc-crypto"
 
@@ -75,29 +76,29 @@ def save_files(keypair, identity_doc, config_dir):
 
     # Create simple backup instructions
     backup_file = config_dir / "backup-instructions.txt"
-    backup_text = """BACKUP INSTRUCTIONS
+    backup_text = f"""BACKUP INSTRUCTIONS
 ==================
 
 CRITICAL: Back up your secret key immediately!
 
-Your keypair is saved in: {}
+Your keypair is saved in: {keypair_file}
 
 Backup options:
 1. Copy keypair.json to a secure USB drive
 2. Print the secret key and store in a safe
 3. Use a password manager to store the secret key
 
-Secret key: {}
+Secret key: {keypair.secret_key}
 
 ⚠️  Keep your secret key private and secure!
 ⚠️  Anyone with your secret key can impersonate you!
-""".format(keypair_file, keypair.secret_key)
+"""
 
     with open(backup_file, "w", encoding="utf-8") as f:
         f.write(backup_text)
 
 
-@click.group(invoke_without_command=True, context_settings=dict(help_option_names=["-h", "--help"]))
+@click.group(invoke_without_command=True, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, "-v", "--version", message="iscc-crypto %(version)s")
 @click.pass_context
 def main(ctx):
@@ -119,10 +120,9 @@ def setup():
     config_dir = get_config_dir()
     keypair_file = config_dir / "keypair.json"
 
-    if keypair_file.exists():
-        if not click.confirm("⚠️  Identity already exists. Overwrite?", default=False):
-            click.echo("Setup cancelled.")
-            return
+    if keypair_file.exists() and not click.confirm("⚠️  Identity already exists. Overwrite?", default=False):
+        click.echo("Setup cancelled.")
+        return
 
     # Ask about web server access
     has_webserver = click.confirm("Do you have access to a web server where you can publish files?")
@@ -181,10 +181,10 @@ def setup():
         click.echo("• Web hosting: Upload via FTP/SFTP")
         click.echo(f"\nTest with: curl {upload_url}")
     else:
-        click.echo(f"\n✓ Your standalone keypair is ready to use")
+        click.echo("\n✓ Your standalone keypair is ready to use")
         click.echo("  Use it for signing content and credentials")
 
-    click.echo(f"\n📋 Check backup-instructions.txt for security guidance")
+    click.echo("\n📋 Check backup-instructions.txt for security guidance")
 
 
 @main.command("validate-identity")
@@ -232,7 +232,6 @@ def keygen(domain, key_id):
       iscc-crypto keygen example.com/users/alice  # Nested path identity
       iscc-crypto keygen -k mykey example.com     # With custom key ID
     """
-    import sys
 
     # Generate keypair
     if domain:

@@ -1,7 +1,8 @@
 import pytest
-from iscc_crypto.verifying import verify_vc, VerificationError
+
 from iscc_crypto.keys import key_generate
 from iscc_crypto.signing import sign_vc
+from iscc_crypto.verifying import VerificationError, verify_vc
 
 
 def test_verify_vc_valid_signature():

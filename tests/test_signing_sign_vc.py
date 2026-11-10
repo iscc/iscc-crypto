@@ -1,6 +1,7 @@
 import pytest
-from iscc_crypto.signing import sign_vc
+
 from iscc_crypto.keys import key_generate
+from iscc_crypto.signing import sign_vc
 
 
 def test_sign_vc_basic():

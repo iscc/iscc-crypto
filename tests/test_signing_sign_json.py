@@ -1,6 +1,7 @@
 import pytest
-from iscc_crypto.signing import sign_json, SigType
+
 from iscc_crypto.keys import key_generate
+from iscc_crypto.signing import SigType, sign_json
 
 
 def test_sign_json_basic():

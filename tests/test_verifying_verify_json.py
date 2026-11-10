@@ -1,9 +1,11 @@
+from unittest.mock import patch
+
 import base58
 import pytest
-from unittest.mock import patch
+
 from iscc_crypto.keys import key_generate
 from iscc_crypto.signing import sign_json
-from iscc_crypto.verifying import verify_json, VerificationError
+from iscc_crypto.verifying import VerificationError, verify_json
 
 
 @pytest.fixture
@@ -385,9 +387,10 @@ def test_verify_json_identity_verification_exception():
 
 def test_verify_json_identity_verification_exception_raises():
     """Test identity verification exception handling with raise_on_error=True."""
+    from unittest.mock import patch
+
     from iscc_crypto.keys import KeyPair
     from iscc_crypto.signing import SigType
-    from unittest.mock import patch
 
     test_keypair = key_generate()
     keypair_with_controller = KeyPair(
@@ -514,14 +517,13 @@ def test_verify_json_proof_only_no_identity_verification(test_keypair):
 
 def test_verify_json_controller_without_pubkey_rejected():
     """Test that signature with controller but no pubkey is rejected."""
-    from iscc_crypto.keys import KeyPair
     import jcs
+
     from iscc_crypto.signing import sign_raw
 
     test_keypair = key_generate()
 
     # Manually create a signature with controller but no pubkey
-    doc = {"test": "value"}
     doc_with_controller = {
         "test": "value",
         "signature": {

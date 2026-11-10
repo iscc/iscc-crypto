@@ -1,19 +1,20 @@
-import base58
 from copy import deepcopy
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey  # noqa: F401
-from iscc_crypto.signing import create_signature_payload, ISCC_SIG_VERSION
-from iscc_crypto.keys import pubkey_decode
-import jcs
 from dataclasses import dataclass
 
+import base58
+import jcs
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey  # noqa: F401
+
+from iscc_crypto.keys import pubkey_decode
+from iscc_crypto.signing import ISCC_SIG_VERSION, create_signature_payload
 
 __all__ = [
-    "verify_vc",
-    "verify_json",
-    "verify_raw",
     "VerificationError",
     "VerificationResult",
+    "verify_json",
+    "verify_raw",
+    "verify_vc",
 ]
 
 
@@ -35,8 +36,6 @@ class VerificationResult:
 
 class VerificationError(Exception):
     """Raised when signature verification fails"""
-
-    pass
 
 
 def verify_raw(payload, signature, public_key, raise_on_error=True):
@@ -70,7 +69,7 @@ def verify_raw(payload, signature, public_key, raise_on_error=True):
             msg = "Invalid signature for payload"
             return raise_or_return(msg, raise_on_error)
     except Exception as e:
-        msg = f"Verification failed: {str(e)}"
+        msg = f"Verification failed: {e!s}"
         return raise_or_return(msg, raise_on_error)
 
 
@@ -126,7 +125,7 @@ def verify_json(obj, identity_doc=None, public_key=None, raise_on_error=True):
     try:
         public_key_obj = pubkey_decode(pubkey)
     except ValueError as e:
-        msg = f"Invalid pubkey format: {str(e)}"
+        msg = f"Invalid pubkey format: {e!s}"
         return raise_or_return(msg, raise_on_error)
 
     # Create a copy without the proof property
@@ -142,7 +141,7 @@ def verify_json(obj, identity_doc=None, public_key=None, raise_on_error=True):
             return signature_result
 
     except Exception as e:
-        msg = f"Signature verification failed: {str(e)}"
+        msg = f"Signature verification failed: {e!s}"
         return raise_or_return(msg, raise_on_error)
 
     # If no identity document provided, return signature verification result
@@ -178,7 +177,7 @@ def verify_json(obj, identity_doc=None, public_key=None, raise_on_error=True):
             message=None if identity_verified else "Key not authorized by controller",
         )
     except Exception as e:
-        msg = f"Identity verification failed: {str(e)}"
+        msg = f"Identity verification failed: {e!s}"
         if raise_on_error:
             raise VerificationError(msg)
         return VerificationResult(signature_valid=True, identity_verified=False, message=msg)
@@ -283,7 +282,7 @@ def verify_vc(doc, raise_on_error=True):
             pubkey_part = verification_method.split("#")[0].replace("did:key:", "")
             public_key = pubkey_decode(pubkey_part)
         except ValueError as e:
-            msg = f"Invalid public key in verificationMethod: {str(e)}"
+            msg = f"Invalid public key in verificationMethod: {e!s}"
             return raise_or_return(msg, raise_on_error)
 
         # Create copy without a proof for verification
@@ -314,7 +313,7 @@ def verify_vc(doc, raise_on_error=True):
         return verify_raw(verification_payload, proof_value, public_key, raise_on_error)
 
     except Exception as e:
-        msg = f"Verification failed: {str(e)}"
+        msg = f"Verification failed: {e!s}"
         return raise_or_return(msg, raise_on_error)
 
 

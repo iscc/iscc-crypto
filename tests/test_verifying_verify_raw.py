@@ -1,8 +1,8 @@
 import base58
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ed25519
-from iscc_crypto.verifying import verify_raw, VerificationError
+
 from iscc_crypto.keys import key_generate
+from iscc_crypto.verifying import VerificationError, verify_raw
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def test_verify_raw_invalid_signature(keypair):
 def test_verify_raw_modified_payload(keypair):
     # type: (tuple) -> None
     """Test detection of modified payload"""
-    payload, signature, pubkey = keypair
+    _payload, signature, pubkey = keypair
     modified_payload = b"modified message"
     with pytest.raises(VerificationError):
         verify_raw(modified_payload, signature, pubkey)

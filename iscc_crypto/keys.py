@@ -1,27 +1,27 @@
-import base58
 import json
 import os
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from dotenv import load_dotenv
-import platformdirs
-from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.hazmat.primitives import serialization
 
+import base58
+import platformdirs
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from dotenv import load_dotenv
 
 __all__ = [
     "PREFIX_PUBLIC_KEY",
     "PREFIX_SECRET_KEY",
     "KeyPair",
-    "key_generate",
-    "key_from_secret",
     "key_from_env",
     "key_from_platform",
-    "pubkey_encode",
-    "seckey_encode",
+    "key_from_secret",
+    "key_generate",
     "pubkey_decode",
+    "pubkey_encode",
     "pubkey_from_proof",
+    "seckey_encode",
 ]
 
 PREFIX_PUBLIC_KEY = bytes.fromhex("ED01")
@@ -78,12 +78,12 @@ class KeyPair:
         if not self.controller:
             raise ValueError("MultiKey requires Controller")
 
-        return dict(
-            id=f"{self.controller}#{self.key_id_fallback}",
-            type="Multikey",
-            controller=self.controller,
-            publicKeyMultibase=self.public_key,
-        )
+        return {
+            "id": f"{self.controller}#{self.key_id_fallback}",
+            "type": "Multikey",
+            "controller": self.controller,
+            "publicKeyMultibase": self.public_key,
+        }
 
     @cached_property
     def controller_document(self):
@@ -297,7 +297,7 @@ def pubkey_from_proof(doc):
     :raises ValueError: If proof or verificationMethod is invalid
     """
     if not isinstance(doc, dict):
-        raise ValueError("Document must be a dictionary")
+        raise ValueError("Document must be a dictionary")  # noqa: TRY004 - public API raises ValueError
 
     proof = doc.get("proof")
     if proof is None or not isinstance(proof, dict):

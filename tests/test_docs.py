@@ -2,9 +2,10 @@
 
 import doctest
 import pathlib
-import pytest
 import re
 import types
+
+import pytest
 from mktestdocs import check_md_file
 
 
