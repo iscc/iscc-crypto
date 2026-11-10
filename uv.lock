@@ -864,7 +864,7 @@ requires-dist = [
     { name = "base58" },
     { name = "click" },
     { name = "cryptography" },
-    { name = "jcs" },
+    { name = "jcs", specifier = ">=0.3.0" },
     { name = "niquests", specifier = ">=3.14.1" },
     { name = "platformdirs" },
     { name = "python-dotenv" },
