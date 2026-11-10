@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # Keeps the commit-hash pins in the workflows current. The cooldown waits a week after each upstream
+  # release, so a compromised release is likely caught before it lands here.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  # Remote hook revisions in .pre-commit-config.yaml
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

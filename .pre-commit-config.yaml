@@ -51,6 +51,13 @@ repos:
         files: ^(README\.md|CHANGELOG\.md|docs/index\.md|docs/changelog\.md)$
         stages: [pre-commit]
         pass_filenames: false
+      - id: zizmor
+        name: GitHub workflow security (zizmor)
+        entry: uv run zizmor .github
+        language: system
+        files: ^\.github/
+        stages: [pre-commit]
+        pass_filenames: false
       - id: uv-lock
         name: Lock file up to date
         entry: uv lock --check
