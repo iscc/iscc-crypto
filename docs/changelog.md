@@ -4,6 +4,12 @@
 
 - Added sign command for JSON document signing
 - Added verify command for signed JSON files
+- Added support for Python 3.14 and 3.15
+- Added PyPI publishing with trusted publishing and provenance attestations
+- Added prek pre-commit hooks and workflow security checks
+- Changed development status to Beta
+- Changed minimum jcs version to 0.3.0
+- Updated dependencies in lock file
 
 ## [0.5.0] - 2025-08-13
 
