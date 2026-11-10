@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from iscc_crypto.keys import key_generate
-from iscc_crypto.signing import sign_json
-from iscc_crypto.verifying import _parse_timestamp, verify_json
+from iscc_crypto.signing import sign_json, sign_vc
+from iscc_crypto.verifying import _parse_timestamp, verify_json, verify_vc
 
 UTC = timezone.utc
 
@@ -104,6 +104,21 @@ def test_end_of_day_expiry_is_midnight_of_the_following_day(web_keypair):
         result = verify_json(signed, identity_doc=doc, at_time=at_time, raise_on_error=False)
         assert result.identity_verified is False
         assert "expired at 2020-01-01T24:00:00Z" in result.message
+
+
+@pytest.mark.parametrize(
+    "revoked", ["2020-01-01T24:00:00Z", "2020-01-02T00:00:00.0000000Z", "2020-01-02T01:00:00.5+01:00"]
+)
+def test_valid_revocation_timestamp_forms_verify(web_keypair, revoked):
+    # type: (KeyPair, str) -> None
+    """End-of-day, long fractions and offsets in revoked are understood instead of failing closed (verify_vc)."""
+    vc = sign_vc({"claim": "value"}, web_keypair)
+    doc = web_keypair.controller_document
+    doc["verificationMethod"][0]["revoked"] = revoked
+    assert verify_vc(vc, identity_doc=doc, at_time="2020-01-01T23:59:59Z").identity_verified is True
+    result = verify_vc(vc, raise_on_error=False, identity_doc=doc, at_time="2020-01-02T00:00:01Z")
+    assert result.signature_valid is False
+    assert f"revoked at {revoked}" in result.message
 
 
 @pytest.mark.parametrize("expires", ["2999-01-01 00:00:00Z", "2999-01-01T00:00Z", "29990101T000000Z"])

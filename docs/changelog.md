@@ -4,6 +4,7 @@
 
 - Added sign command for JSON document signing
 - Added verify command for signed JSON files
+- Added identity_doc parameter to verify_vc for did:web proofs such as ISCC-HUB receipts
 - Added revocation and expiry checks (CID `revoked`/`expires`) with `at_time` for historical attribution
 - Changed verify_json to enforce IEP-0019 signature constraints and the expected public key
 - Changed identity verification to require a matching identity document id and Multikey verification methods

@@ -120,9 +120,10 @@ When an identity document (a W3C Controlled Identifier Document or DID document)
 
 The attribution time is the time of verification, unless the verifier has trustworthy evidence that the
 signature existed earlier, such as the timestamp of a signed and logged ISCC-HUB receipt; the verifier then uses
-that earlier time (the `at_time` parameter of `verify_json`). `revoked` and `expires` are not retroactive: a
-signature created while its key was valid remains attributable. Controllers that rotate keys should keep the
-retired verification method in their document and set its `expires` property rather than remove it.
+that earlier time (the `at_time` parameter of `verify_json` and `verify_vc`). `revoked` and `expires` are not
+retroactive: a signature created while its key was valid remains attributable. Controllers that rotate keys
+should keep the retired verification method in their document and set its `expires` property rather than remove
+it.
 
 Controllers should list signing keys under the `assertionMethod` verification relationship of their document;
 verifiers may require this.

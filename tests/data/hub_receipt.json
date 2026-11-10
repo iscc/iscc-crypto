@@ -1,0 +1,60 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/credentials/v2"
+  ],
+  "type": [
+    "VerifiableCredential",
+    "IsccReceipt"
+  ],
+  "issuer": "did:web:iscc.id",
+  "credentialSubject": {
+    "id": "did:web:iscc.swisstrustlayer.cloud",
+    "declaration": {
+      "seq": 219,
+      "iscc_id": "ISCC:MEIGLOCUAWAS4YAB",
+      "iscc_note": {
+        "$schema": "http://purl.org/iscc/schema/iscc-note-0.8.0.json",
+        "datahash": "1e201ef19b2f20d8d9db9bef91c42f4bc87e8a8b2a79860c903896c7553ed79fc4b6",
+        "iscc_code": "ISCC:KEC7VZL5XYET6VPWT6KPA27BTTRRBVZQDGXGGX6N3YPPDGZPEDMNTWY",
+        "metahash": "1e20480b1a6c109955004dafb0cf9572628008f0584bf4223b714f65c18fa3fc26f6",
+        "nonce": "0016b6f9e78be8d70396e607392f8f8b",
+        "signature": {
+          "controller": "did:web:iscc.swisstrustlayer.cloud",
+          "proof": "zHziyRiTSLvxnTU57b7kWWaGhZSb9B5V2GKZ7zLzvNRzhxYqPUHRpY9HGuyte6Vht7YzG6R8pvjGETZWpJr4G2JZ",
+          "pubkey": "z6MkqG245Fgd7eEGtF1JoodbCvQkSR2ERBGr6B7QNdGwJmet",
+          "version": "ISCC-SIG v1.0"
+        },
+        "timestamp": "2026-09-15T13:08:48.053Z",
+        "units": [
+          "ISCC:AAD7VZL5XYET6VPWTR7WY6VEHY76FCOP34PPHDO64ZPVJXW2WNN5FZY",
+          "ISCC:EEDZ7FHQNPQZZYYQHY46DVWDHHDGBHHQNPQZZY5SYA46DVWDHHDGNQI",
+          "ISCC:GAD5OMAZVZRV7TO66VHYEDNURBPSMWCBM7AVGW2HWP2M4FR7NWZU4WA"
+        ]
+      }
+    }
+  },
+  "evidence": {
+    "type": "IsccLogInclusionProof",
+    "checkpoint": "iscc.id/log\n220\nILlsIpVPzNH4BGP8hM2I+roOSakYq+qyx67H+21yIq0=\n\n— iscc.id/log aMO4mmBXPmy4BnfUlvNMOIl6Abv2w5pc5INn7NcaKPvdg7CJnMJxqG2vgnjmTpgbFQwU5PFTul9/7YVav6LvS+FjpQU=\n",
+    "treeSize": 220,
+    "leafIndex": 219,
+    "inclusionProof": [
+      "22F+P01usCBJ9FZn2sUO/mtmVVxU4HZUh2wyzXQdgAE=",
+      "CeQm2e/vPH7D9K2BgyPkWW3kRKT+deqFyPOGtQQ29dk=",
+      "USsxkkH9iuSwnnftXkgJJNsXGEFwUrcOjaF21/HnLfk=",
+      "VB6Zd40nTIFJUHqfzY5ojV3NOlDbFmIxvPSHgyvqfpQ=",
+      "NHAQwGf6z0PoAB5NpRUB3d8qRGUpmZcawM3iuuqx1gs=",
+      "8caiaO0i41evCNHjDC1NcpHrGA32xz7GSWYeQ/K1QM4="
+    ]
+  },
+  "proof": {
+    "@context": [
+      "https://www.w3.org/ns/credentials/v2"
+    ],
+    "type": "DataIntegrityProof",
+    "cryptosuite": "eddsa-jcs-2022",
+    "verificationMethod": "did:web:iscc.id#z6MkeVVrr1dmNL4VsAWuP4tK1QAbi9AeAghVfkiHqGYdmsFX",
+    "proofPurpose": "assertionMethod",
+    "proofValue": "z51L6KmqV7GZKVUZ36dSh4M42MCVXALuSsYaHnn7rJ4Kwhb7kn5P9xn9zXUYRU6htzatSVMLnyS95yL8UfTMU9QXA"
+  }
+}

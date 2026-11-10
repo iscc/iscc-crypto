@@ -271,29 +271,43 @@ def _verify_identity(signature_obj, identity_doc, at_time):
     return False
 
 
-def verify_vc(doc, raise_on_error=True):
-    # type: (dict, bool) -> VerificationResult
+def verify_vc(doc, raise_on_error=True, identity_doc=None, at_time=None):
+    # type: (dict, bool, dict|None, datetime|str|None) -> VerificationResult
     """
     Verify a Data Integrity Proof on a JSON document using EdDSA and JCS canonicalization.
 
     Note:
-        This function only supports offline verification for ISCC Notary credentials.
-        It does NOT support generic verification of Verifiable Credentials.
+        Verification is offline. It does NOT support generic verification of Verifiable Credentials.
+        A did:key verificationMethod embeds the public key. Any other verificationMethod (e.g. a did:web
+        reference in ISCC-HUB receipts) requires the controller's identity document, which the caller
+        resolves beforehand (e.g. with `resolve`).
 
     Verifies proofs that follow the W3C VC Data Integrity spec (https://www.w3.org/TR/vc-di-eddsa).
     The verification process:
 
     1. Extracts and validates the proof from the document
-    2. Extracts the public key from the verificationMethod
+    2. Obtains the public key from the verificationMethod, or from identity_doc when provided
     3. Canonicalizes both document and proof options using JCS
     4. Creates a composite hash of both canonicalized values
     5. Verifies the signature against the hash
 
+    With identity_doc, the verificationMethod is retrieved per W3C Controlled Identifiers v1.1: it must belong
+    to the document (`id` matches its DID), resolve to a conforming Multikey verification method controlled by
+    the document, be authorized under `assertionMethod` (the required proofPurpose) and not be revoked or
+    expired. A valid signature then reports `identity_verified=True`.
+
     :param doc: JSON document with proof to verify
     :param raise_on_error: Raise VerificationError on failure instead of returning result
+    :param identity_doc: DID or Controlled Identifier Document of the proof's controller (optional)
+    :param at_time: Attribution time at which the signing key must be valid (timezone-aware datetime or XML
+        Schema dateTimeStamp string such as 2026-01-01T00:00:00Z); defaults to now. Pass a trusted earlier
+        time, such as the timestamp of a signed and logged ISCC-HUB receipt, to attribute proofs made before
+        a key expired or was revoked.
     :return: VerificationResult with status and optional error message
     :raises VerificationError: If signature verification fails and raise_on_error=True
+    :raises TypeError: If at_time is a naive datetime
     """
+    attribution_time = _attribution_time(at_time)
     try:
         # Extract required proof
         try:
@@ -316,15 +330,12 @@ def verify_vc(doc, raise_on_error=True):
             msg = "Invalid proofValue format - must start with 'z'"
             return raise_or_return(msg, raise_on_error)
 
-        # Extract and validate verification method
-        verification_method = proof.get("verificationMethod")
-        if not verification_method or not verification_method.startswith("did:key:"):
-            msg = "Invalid verificationMethod - must start with did:key:"
-            return raise_or_return(msg, raise_on_error)
-
-        # Extract public key from verification method
+        # Obtain public key from verification method or identity document
         try:
-            pubkey_part = verification_method.split("#")[0].replace("did:key:", "")
+            pubkey_part = _vc_pubkey(proof, identity_doc, attribution_time)
+        except ValueError as e:
+            return raise_or_return(str(e), raise_on_error)
+        try:
             public_key = pubkey_decode(pubkey_part)
         except ValueError as e:
             msg = f"Invalid public key in verificationMethod: {e!s}"
@@ -355,11 +366,129 @@ def verify_vc(doc, raise_on_error=True):
 
         # Create verification payload and verify signature
         verification_payload = create_signature_payload(doc_without_proof, proof_options)
-        return verify_raw(verification_payload, proof_value, public_key, raise_on_error)
+        result = verify_raw(verification_payload, proof_value, public_key, raise_on_error)
+        if identity_doc is not None and result.signature_valid:
+            return VerificationResult(signature_valid=True, identity_verified=True, message=None)
+        return result
 
     except Exception as e:
         msg = f"Verification failed: {e!s}"
         return raise_or_return(msg, raise_on_error)
+
+
+def _vc_pubkey(proof, identity_doc, at_time):
+    # type: (dict, dict|None, datetime) -> str
+    """
+    Get the multibase public key for a Data Integrity Proof.
+
+    Without identity_doc the verificationMethod must be a did:key URL, which embeds the key. With identity_doc
+    the proofPurpose must be assertionMethod and the key comes from the document's matching verification method,
+    which must be listed under assertionMethod. The fragment of a verificationMethod is an identifier, never
+    used as the key itself.
+
+    :param proof: DataIntegrityProof object
+    :param identity_doc: DID or Controlled Identifier Document of the proof's controller (optional)
+    :param at_time: Attribution time at which the key must be valid
+    :return: Multibase-encoded public key
+    :raises ValueError: If the verificationMethod cannot be resolved to an authorized key
+    """
+    vm_ref = proof.get("verificationMethod")
+    if identity_doc is None:
+        if not isinstance(vm_ref, str) or not vm_ref.startswith("did:key:"):
+            raise ValueError(
+                "Invalid verificationMethod - must start with did:key: unless identity_doc is given"
+            )
+        return vm_ref.split("#")[0].replace("did:key:", "")
+
+    # Fixed purpose: a proof-supplied purpose must never select which document property grants authorization
+    if proof.get("proofPurpose") != "assertionMethod":
+        raise ValueError("Invalid proofPurpose - must be assertionMethod")
+    vm = _retrieve_verification_method(vm_ref, identity_doc, "assertionMethod", at_time)
+    return vm["publicKeyMultibase"]
+
+
+def _retrieve_verification_method(vm_ref, identity_doc, relationship, at_time):
+    # type: (object, dict, str, datetime) -> dict
+    """
+    Retrieve an authorized verification method from a controller document.
+
+    Follows steps 6-11 of the "Retrieve Verification Method" algorithm of W3C Controlled Identifiers v1.1
+    (https://w3c.github.io/cid/#retrieve-verification-method) and rejects methods that are revoked or
+    expired at the attribution time.
+
+    :param vm_ref: Verification method URL with fragment, e.g. did:web:example.com#key-1
+    :param identity_doc: Controller document already dereferenced from the URL without fragment
+    :param relationship: Verification relationship the method must be associated with
+    :param at_time: Attribution time at which the method must be valid
+    :return: Verification method object with publicKeyMultibase
+    :raises ValueError: If the method cannot be retrieved, is not authorized, or is revoked or expired
+    """
+    if not isinstance(vm_ref, str) or "#" not in vm_ref:
+        raise ValueError("Invalid verificationMethod - must be a URL with a fragment")
+    doc_id = identity_doc.get("id")
+    if vm_ref.split("#")[0] != doc_id:
+        raise ValueError(f"verificationMethod {vm_ref} does not belong to identity document {doc_id}")
+
+    vm = _resolve_fragment(identity_doc, vm_ref, doc_id)
+    if vm is None:
+        raise ValueError(f"verificationMethod {vm_ref} not found in identity document")
+    if not all(isinstance(vm.get(prop), str) for prop in ("id", "type", "controller")):
+        raise ValueError(f"verificationMethod {vm_ref} is not a conforming verification method")
+    if not _is_multikey(vm):
+        raise ValueError(
+            f"verificationMethod {vm_ref} must be a Multikey with publicKeyMultibase as its only key material"
+        )
+    if vm["controller"] != doc_id:
+        raise ValueError(f"verificationMethod {vm_ref} controller does not match identity document {doc_id}")
+
+    authorized = {_vm_id(entry, doc_id) for entry in identity_doc.get(relationship, [])}
+    if vm_ref not in authorized:
+        raise ValueError(f"verificationMethod {vm_ref} is not authorized for {relationship}")
+    _check_validity_period(vm, at_time)
+    return vm
+
+
+def _resolve_fragment(node, vm_ref, doc_id):
+    # type: (object, str, str) -> dict|None
+    """
+    Find the first map in a controller document whose id matches a verification method URL.
+
+    Implements fragment resolution of W3C Controlled Identifiers v1.1: every map in the document is a
+    candidate, matched by absolute id or by bare fragment (`#key-1`).
+
+    :param node: Document or nested value to search
+    :param vm_ref: Absolute verification method URL to find
+    :param doc_id: Id of the controller document, used to resolve relative ids
+    :return: Matching map or None
+    """
+    if isinstance(node, dict):
+        if _vm_id(node, doc_id) == vm_ref:
+            return node
+        children = list(node.values())
+    elif isinstance(node, list):
+        children = node
+    else:
+        return None
+    for child in children:
+        found = _resolve_fragment(child, vm_ref, doc_id)
+        if found is not None:
+            return found
+    return None
+
+
+def _vm_id(entry, doc_id):
+    # type: (object, str) -> str
+    """
+    Get the absolute id of a verification method or verification method reference.
+
+    :param entry: Verification method object or id string (absolute or relative like `#key-1`)
+    :param doc_id: Id of the identity document, used to resolve relative ids
+    :return: Absolute verification method id, empty string if entry has no usable id
+    """
+    ref = entry.get("id") if isinstance(entry, dict) else entry
+    if not isinstance(ref, str):
+        return ""
+    return f"{doc_id}{ref}" if ref.startswith("#") else ref
 
 
 def _is_multikey(vm):
