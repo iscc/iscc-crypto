@@ -67,11 +67,11 @@ def sign_json(obj, keypair, sigtype=SigType.AUTO):
 
     # Determine what to include based on sigtype
     if sigtype == SigType.AUTO:
-        # Include all available data from keypair
+        # Include all available data from keypair (keyid is only meaningful within a controller document)
         if keypair.controller:
             signed["signature"]["controller"] = keypair.controller
-        if keypair.key_id:
-            signed["signature"]["keyid"] = keypair.key_id
+            if keypair.key_id:
+                signed["signature"]["keyid"] = keypair.key_id
         signed["signature"]["pubkey"] = keypair.public_key
     elif sigtype == SigType.PROOF_ONLY:
         # Only include proof (added after signing)

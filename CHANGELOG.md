@@ -4,6 +4,10 @@
 
 - Added sign command for JSON document signing
 - Added verify command for signed JSON files
+- Added revocation and expiry checks (CID `revoked`/`expires`) with `at_time` for historical attribution
+- Changed verify_json to enforce IEP-0019 signature constraints and the expected public key
+- Changed identity verification to require a matching identity document id and Multikey verification methods
+- Fixed sign_json AUTO emitting keyid without controller
 - Added support for Python 3.14 and 3.15
 - Added PyPI publishing with trusted publishing and provenance attestations
 - Added prek pre-commit hooks and workflow security checks
