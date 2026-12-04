@@ -58,6 +58,8 @@ def sign_json(obj, keypair, sigtype=SigType.AUTO):
     :param keypair: Ed25519 KeyPair for signing
     :param sigtype: Type of signature to create (AUTO, PROOF_ONLY, SELF_VERIFYING, IDENTITY_BOUND)
     :return: Copy of the input object with added 'signature' property
+    :raises ValueError: If the input has a 'signature' field, IDENTITY_BOUND lacks a controller, or the keypair
+        would put a value that is not a string into the signature
     """
     if "signature" in obj:
         raise ValueError("Input must not contain a 'signature' field")
@@ -88,11 +90,30 @@ def sign_json(obj, keypair, sigtype=SigType.AUTO):
             signed["signature"]["keyid"] = keypair.key_id
         signed["signature"]["pubkey"] = keypair.public_key
 
+    # Never produce a signature object that verify_json rejects for its member types
+    type_error = member_type_error(signed["signature"])
+    if type_error:
+        raise ValueError(type_error)
+
     payload = jcs.canonicalize(signed)
     signature = sign_raw(payload, keypair)
 
     signed["signature"]["proof"] = signature
     return signed
+
+
+def member_type_error(signature_obj):
+    # type: (dict) -> str|None
+    """
+    Check that every member of an ISCC-SIG signature object is a string (IEP-0019 format constraint).
+
+    :param signature_obj: Signature object
+    :return: Error message naming the members that are not strings, None if all are strings
+    """
+    non_strings = sorted(name for name, value in signature_obj.items() if not isinstance(value, str))
+    if non_strings:
+        return f"Signature members must be strings: {', '.join(non_strings)}"
+    return None
 
 
 def sign_vc(vc, keypair, options=None):
