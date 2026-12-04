@@ -80,6 +80,80 @@ def test_sign_vc_did_web_roundtrip(web_keypair, web_vc):
     assert result.identity_verified is True
 
 
+@pytest.mark.parametrize("issuer", ["did:web:example.com", {"id": "did:web:example.com", "name": "Example"}])
+def test_issuer_matching_identity_doc_verifies(web_keypair, issuer):
+    # type: (KeyPair, str|dict) -> None
+    """A credential naming the proof's controller as issuer (URL or object with id) is attributed to it."""
+    vc = sign_vc({"issuer": issuer, "claim": "value"}, web_keypair)
+    result = verify_vc(vc, identity_doc=web_keypair.controller_document)
+    assert result.signature_valid is True
+    assert result.identity_verified is True
+
+
+@pytest.mark.parametrize(
+    "issuer", ["did:web:victim.example", {"id": "did:web:victim.example"}, {"name": "Example"}, None, 5]
+)
+def test_issuer_other_than_identity_doc_rejected(web_keypair, issuer):
+    # type: (KeyPair, object) -> None
+    """A valid proof does not attribute a credential to an issuer that is not the proof's controller."""
+    vc = sign_vc({"issuer": issuer, "claim": "value"}, web_keypair)
+    result = verify_vc(vc, raise_on_error=False, identity_doc=web_keypair.controller_document)
+    assert result.signature_valid is True
+    assert result.identity_verified is False
+    assert result.is_valid is False
+    assert result.message.endswith("does not match identity document did:web:example.com")
+    with pytest.raises(VerificationError, match="does not match identity document"):
+        verify_vc(vc, identity_doc=web_keypair.controller_document)
+
+
+def test_tampered_credential_with_other_issuer_fails_as_signature(web_keypair):
+    # type: (KeyPair) -> None
+    """A broken signature is reported as such and stays distinguishable from a failed attribution."""
+    vc = sign_vc({"issuer": "did:web:victim.example", "claim": "value"}, web_keypair)
+    vc["claim"] = "tampered"
+    result = verify_vc(vc, raise_on_error=False, identity_doc=web_keypair.controller_document)
+    assert result.signature_valid is False
+    assert result.identity_verified is None
+    assert result.message == "Invalid signature for payload"
+
+
+def test_empty_identity_document_id_is_not_attributed():
+    # type: () -> None
+    """An empty id identifies no one, so a proof is not attributed to an identity document with an empty id."""
+    keypair = key_generate()
+    options = {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "#key-1",
+        "proofPurpose": "assertionMethod",
+    }
+    vc = sign_vc({"claim": "value"}, keypair, options=options)
+    method = {"id": "#key-1", "type": "Multikey", "controller": "", "publicKeyMultibase": keypair.public_key}
+    doc = {"id": "", "verificationMethod": [method], "assertionMethod": ["#key-1"]}
+    result = verify_vc(vc, raise_on_error=False, identity_doc=doc)
+    assert result.signature_valid is False
+    assert result.identity_verified is None
+    assert result.message == "identity document id is empty"
+
+
+def test_issuer_not_compared_without_identity_doc():
+    # type: () -> None
+    """Without identity_doc only the proof is verified, no identity is attributed and no issuer is checked."""
+    vc = sign_vc({"issuer": "https://vc.example/issuers/5678", "claim": "value"}, key_generate())
+    result = verify_vc(vc)
+    assert result.signature_valid is True
+    assert result.identity_verified is None
+
+
+def test_proof_value_with_trailing_whitespace_rejected(web_keypair, web_vc):
+    # type: (KeyPair, dict) -> None
+    """A proofValue has one spelling, trailing whitespace is not part of base58-btc."""
+    web_vc["proof"]["proofValue"] += "\n"
+    result = verify_vc(web_vc, raise_on_error=False, identity_doc=web_keypair.controller_document)
+    assert result.signature_valid is False
+    assert result.message == "Invalid base58 signature encoding"
+
+
 def test_positional_raise_on_error_still_works(web_vc):
     # type: (dict) -> None
     """Existing positional calls verify_vc(doc, False) keep working."""

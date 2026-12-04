@@ -40,6 +40,20 @@ def test_expected_public_key_must_match_embedded_pubkey():
     assert verify_json(signed, public_key=signer.public_key).signature_valid is True
 
 
+def test_empty_expected_public_key_is_not_an_absent_expected_key():
+    # type: () -> None
+    """An expected key that is supplied has to be the key that verifies, also when it is empty."""
+    signer = key_generate()
+    signed = sign_json({"hello": "world"}, signer, sigtype=SigType.SELF_VERIFYING)
+    result = verify_json(signed, public_key="", raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "External public_key does not match signature pubkey"
+    proof_only = sign_json({"hello": "world"}, signer, sigtype=SigType.PROOF_ONLY)
+    result = verify_json(proof_only, public_key="", raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "Invalid pubkey format: Invalid key format - must start with 'z'"
+
+
 def test_keyid_without_controller_rejected(web_keypair):
     # type: (KeyPair) -> None
     """Constraint 4: keyid requires controller."""
@@ -68,6 +82,127 @@ def test_unknown_signature_members_rejected(web_keypair):
     assert result.message == "Invalid signature members: created"
     with pytest.raises(VerificationError, match="Invalid signature members: created"):
         verify_json(signed)
+
+
+@pytest.mark.parametrize("signature", ["text", None, 5, ["proof"]])
+def test_signature_must_be_an_object(signature):
+    # type: (object) -> None
+    """A signature that is not a JSON object is rejected like any other invalid signature."""
+    result = verify_json({"a": 1, "signature": signature}, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "Invalid signature - must be a JSON object"
+    with pytest.raises(VerificationError, match="must be a JSON object"):
+        verify_json({"a": 1, "signature": signature})
+
+
+@pytest.mark.parametrize("value", [None, 5, ["x"], {"a": 1}])
+@pytest.mark.parametrize("member", ["proof", "pubkey", "controller", "keyid"])
+def test_signature_members_must_be_strings(web_keypair, member, value):
+    # type: (KeyPair, str, object) -> None
+    """Constraint 6: every member value is a string, null does not count as an absent member."""
+    signed = sign_json({"a": 1}, web_keypair)
+    signed["signature"][member] = value
+    result = verify_json(signed, public_key=web_keypair.public_key, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == f"Signature members must be strings: {member}"
+
+
+@pytest.mark.parametrize("members", [{"controller": None}, {"pubkey": None}, {"pubkey": None, "keyid": None}])
+def test_null_members_signed_in_scope_rejected(web_keypair, members):
+    # type: (KeyPair, dict) -> None
+    """Null members cannot bypass constraints 1, 3 and 4, even if the signature covers them."""
+    signed = sign_manual({"a": 1}, members, web_keypair)
+    result = verify_json(signed, public_key=web_keypair.public_key, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message.startswith("Signature members must be strings: ")
+
+
+def test_empty_pubkey_rejected_even_with_external_key(web_keypair):
+    # type: (KeyPair) -> None
+    """Constraint 1: a pubkey that is present has to decode, an out-of-band key does not replace it."""
+    signed = sign_manual({"a": 1}, {"pubkey": ""}, web_keypair)
+    result = verify_json(signed, public_key=web_keypair.public_key, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "External public_key does not match signature pubkey"
+    result = verify_json(signed, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "Invalid pubkey format: Invalid key format - must start with 'z'"
+
+
+@pytest.mark.parametrize("suffix", ["\n", " ", "\t", "\u00a0"])
+def test_pubkey_with_trailing_whitespace_rejected(web_keypair, suffix):
+    # type: (KeyPair, str) -> None
+    """Constraint 7: a pubkey has one spelling, trailing whitespace is not part of base58-btc."""
+    signed = sign_manual({"a": 1}, {"pubkey": web_keypair.public_key + suffix}, web_keypair)
+    result = verify_json(signed, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "Invalid pubkey format: Invalid base58 encoding - trailing whitespace"
+
+
+@pytest.mark.parametrize("suffix", ["\n", " ", "\t", "\u00a0"])
+def test_proof_with_trailing_whitespace_rejected(web_keypair, suffix):
+    # type: (KeyPair, str) -> None
+    """Constraint 7: a proof has one spelling, a valid signature cannot be re-encoded by appending whitespace."""
+    signed = sign_json({"a": 1}, web_keypair)
+    assert verify_json(signed).signature_valid is True
+    signed["signature"]["proof"] += suffix
+    result = verify_json(signed, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "Invalid base58 signature encoding"
+
+
+def test_empty_keyid_is_not_an_absent_keyid(web_keypair):
+    # type: (KeyPair) -> None
+    """A keyid that is present has to match a verification method, also when it is empty."""
+    members = {"controller": CONTROLLER, "pubkey": web_keypair.public_key, "keyid": ""}
+    signed = sign_manual({"a": 1}, members, web_keypair)
+    result = verify_json(signed, identity_doc=web_keypair.controller_document, raise_on_error=False)
+    assert result.signature_valid is True
+    assert result.identity_verified is False
+    assert result.message == "Key not authorized by controller"
+
+
+@pytest.mark.parametrize("method_id", [{}, {"id": ""}, {"id": None}, {"id": 5}])
+def test_keyid_does_not_match_a_method_without_id(web_keypair, method_id):
+    # type: (KeyPair, dict) -> None
+    """A keyid names a verification method by its id, so a method without a usable id never matches."""
+    members = {"controller": CONTROLLER, "pubkey": web_keypair.public_key, "keyid": ""}
+    signed = sign_manual({"a": 1}, members, web_keypair)
+    doc = web_keypair.controller_document
+    method = doc["verificationMethod"][0]
+    del method["id"]
+    method.update(method_id)
+    result = verify_json(signed, identity_doc=doc, raise_on_error=False)
+    assert result.signature_valid is True
+    assert result.identity_verified is False
+    assert result.message == "Key not authorized by controller"
+
+
+def test_empty_controller_is_not_an_absent_controller(web_keypair):
+    # type: (KeyPair) -> None
+    """A controller that is present is verified against the identity document, also when it is empty."""
+    signed = sign_manual({"a": 1}, {"controller": "", "pubkey": web_keypair.public_key}, web_keypair)
+    result = verify_json(signed, identity_doc=web_keypair.controller_document, raise_on_error=False)
+    assert result.signature_valid is True
+    assert result.identity_verified is False
+    assert "does not match controller" in result.message
+    assert verify_json(signed).identity_verified is None
+
+
+def test_empty_controller_is_not_attributed_by_a_document_that_repeats_it(web_keypair):
+    # type: (KeyPair) -> None
+    """An empty controller identifies no one, so an identity document with an empty id does not attribute it."""
+    signed = sign_manual({"a": 1}, {"controller": "", "pubkey": web_keypair.public_key}, web_keypair)
+    method = {
+        "id": "#key-1",
+        "type": "Multikey",
+        "controller": "",
+        "publicKeyMultibase": web_keypair.public_key,
+    }
+    result = verify_json(signed, identity_doc={"id": "", "verificationMethod": [method]}, raise_on_error=False)
+    assert result.signature_valid is True
+    assert result.identity_verified is False
+    assert result.message == "Identity verification failed: signature controller is empty"
 
 
 def test_identity_doc_must_belong_to_controller(web_keypair):

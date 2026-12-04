@@ -3,13 +3,12 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-import base58
 import jcs
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey  # noqa: F401
 
-from iscc_crypto.keys import pubkey_decode
-from iscc_crypto.signing import ISCC_SIG_VERSION, create_signature_payload
+from iscc_crypto.keys import b58decode_strict, pubkey_decode
+from iscc_crypto.signing import ISCC_SIG_VERSION, create_signature_payload, member_type_error
 
 __all__ = [
     "VerificationError",
@@ -59,7 +58,7 @@ def verify_raw(payload, signature, public_key, raise_on_error=True):
             return raise_or_return(msg, raise_on_error)
 
         try:
-            raw_signature = base58.b58decode(signature[1:])
+            raw_signature = b58decode_strict(signature[1:])
         except Exception:
             msg = "Invalid base58 signature encoding"
             return raise_or_return(msg, raise_on_error)
@@ -108,8 +107,12 @@ def verify_json(obj, identity_doc=None, public_key=None, raise_on_error=True, at
 
     # Extract required fields
     try:
-        signature = obj["signature"]["proof"]
-        version = obj["signature"]["version"]
+        signature_obj = obj["signature"]
+        if not isinstance(signature_obj, dict):
+            msg = "Invalid signature - must be a JSON object"
+            return raise_or_return(msg, raise_on_error)
+        signature = signature_obj["proof"]
+        version = signature_obj["version"]
     except KeyError as e:
         msg = f"Missing required field: {e.args[0]}"
         return raise_or_return(msg, raise_on_error)
@@ -120,19 +123,19 @@ def verify_json(obj, identity_doc=None, public_key=None, raise_on_error=True, at
         return raise_or_return(msg, raise_on_error)
 
     # Reject signature objects that violate the ISCC-SIG format constraints
-    constraint_error = _signature_constraint_error(obj["signature"])
+    constraint_error = _signature_constraint_error(signature_obj)
     if constraint_error:
         return raise_or_return(constraint_error, raise_on_error)
 
     # A verifier expecting a specific key must reject a signature that embeds a different key
-    embedded_pubkey = obj["signature"].get("pubkey")
-    if public_key and embedded_pubkey and embedded_pubkey != public_key:
+    embedded_pubkey = signature_obj.get("pubkey")
+    if public_key is not None and embedded_pubkey is not None and embedded_pubkey != public_key:
         msg = "External public_key does not match signature pubkey"
         return raise_or_return(msg, raise_on_error)
 
-    # Get public key from document or parameter
-    pubkey = embedded_pubkey or public_key
-    if not pubkey:
+    # Get public key from document or parameter (an embedded pubkey is always the one that must verify)
+    pubkey = public_key if embedded_pubkey is None else embedded_pubkey
+    if pubkey is None:
         msg = "Missing pubkey field and no public_key parameter provided - cannot verify signature"
         return raise_or_return(msg, raise_on_error)
 
@@ -169,14 +172,13 @@ def verify_json(obj, identity_doc=None, public_key=None, raise_on_error=True, at
         return VerificationResult(signature_valid=True, identity_verified=None, message=None)
 
     # Check if signature has controller for identity verification
-    controller = obj["signature"].get("controller")
-    if not controller:
+    if "controller" not in signature_obj:
         # No controller in signature, can't do identity verification
         return VerificationResult(signature_valid=True, identity_verified=None, message=None)
 
     # Perform identity verification
     try:
-        identity_verified = _verify_identity(obj["signature"], identity_doc, attribution_time)
+        identity_verified = _verify_identity(signature_obj, identity_doc, attribution_time)
         return VerificationResult(
             signature_valid=True,
             identity_verified=identity_verified,
@@ -203,12 +205,15 @@ def _signature_constraint_error(signature_obj):
     unknown = set(signature_obj) - _SIGNATURE_MEMBERS
     if unknown:
         return f"Invalid signature members: {', '.join(sorted(unknown))}"
-    if signature_obj.get("controller") is not None and signature_obj.get("pubkey") is None:
+    type_error = member_type_error(signature_obj)
+    if type_error:
+        return type_error
+    if "controller" in signature_obj and "pubkey" not in signature_obj:
         return (
             "Signature has controller but no pubkey - controller alone cannot identify which key in "
             "identity document was used"
         )
-    if signature_obj.get("keyid") is not None and signature_obj.get("controller") is None:
+    if "keyid" in signature_obj and "controller" not in signature_obj:
         return "Signature has keyid but no controller"
     return None
 
@@ -226,8 +231,8 @@ def _verify_identity(signature_obj, identity_doc, at_time):
     :param identity_doc: Identity document (DID document or CID) containing verification methods
     :param at_time: Attribution time at which the key must be valid
     :return: True if key is authorized, False otherwise
-    :raises ValueError: If the document does not belong to the controller or every matching method is revoked
-        or expired
+    :raises ValueError: If the document does not belong to the controller, the controller is empty or every
+        matching method is revoked or expired
     """
     pubkey = signature_obj["pubkey"]
     controller = signature_obj["controller"]
@@ -236,6 +241,9 @@ def _verify_identity(signature_obj, identity_doc, at_time):
     doc_id = identity_doc.get("id")
     if doc_id != controller:
         raise ValueError(f"identity document id {doc_id} does not match controller {controller}")
+    # An empty string identifies no controller, also when the identity document repeats it
+    if not controller:
+        raise ValueError("signature controller is empty")
 
     # Get verification methods from identity document
     verification_methods = identity_doc.get("verificationMethod", [])
@@ -250,8 +258,11 @@ def _verify_identity(signature_obj, identity_doc, at_time):
             continue
 
         # If keyid is specified, check if it matches the verification method id
-        if keyid:
-            vm_id = vm.get("id", "")
+        if keyid is not None:
+            vm_id = vm.get("id")
+            # A method without an id cannot be the one a keyid names
+            if not vm_id or not isinstance(vm_id, str):
+                continue
             # Extract fragment after # for comparison
             vm_fragment = vm_id.split("#")[-1] if "#" in vm_id else vm_id
             if keyid != vm_fragment and keyid != vm_id:
@@ -294,7 +305,9 @@ def verify_vc(doc, raise_on_error=True, identity_doc=None, at_time=None):
     With identity_doc, the verificationMethod is retrieved per W3C Controlled Identifiers v1.1: it must belong
     to the document (`id` matches its DID), resolve to a conforming Multikey verification method controlled by
     the document, be authorized under `assertionMethod` (the required proofPurpose) and not be revoked or
-    expired. A valid signature then reports `identity_verified=True`.
+    expired. A valid signature then reports `identity_verified=True`, unless the document has an `issuer` (a
+    URL or an object with an `id`) that differs from the `id` of identity_doc: the signature is valid but not
+    made by the named issuer, which reports `identity_verified=False`.
 
     :param doc: JSON document with proof to verify
     :param raise_on_error: Raise VerificationError on failure instead of returning result
@@ -335,6 +348,7 @@ def verify_vc(doc, raise_on_error=True, identity_doc=None, at_time=None):
             pubkey_part = _vc_pubkey(proof, identity_doc, attribution_time)
         except ValueError as e:
             return raise_or_return(str(e), raise_on_error)
+
         try:
             public_key = pubkey_decode(pubkey_part)
         except ValueError as e:
@@ -367,9 +381,16 @@ def verify_vc(doc, raise_on_error=True, identity_doc=None, at_time=None):
         # Create verification payload and verify signature
         verification_payload = create_signature_payload(doc_without_proof, proof_options)
         result = verify_raw(verification_payload, proof_value, public_key, raise_on_error)
-        if identity_doc is not None and result.signature_valid:
-            return VerificationResult(signature_valid=True, identity_verified=True, message=None)
-        return result
+        if identity_doc is None or not result.signature_valid:
+            return result
+
+        # A credential is attributed to its issuer, so the issuer must be the controller of the proof
+        issuer_error = _issuer_error(doc, identity_doc)
+        if issuer_error and raise_on_error:
+            raise VerificationError(issuer_error)
+        return VerificationResult(
+            signature_valid=True, identity_verified=issuer_error is None, message=issuer_error
+        )
 
     except Exception as e:
         msg = f"Verification failed: {e!s}"
@@ -407,6 +428,30 @@ def _vc_pubkey(proof, identity_doc, at_time):
     return vm["publicKeyMultibase"]
 
 
+def _issuer_error(doc, identity_doc):
+    # type: (dict, dict) -> str|None
+    """
+    Check that a credential names the controller of its proof as issuer.
+
+    The proof is verified with a key of identity_doc. A credential that names another issuer would be
+    attributed to a party that did not sign it. The issuer is a URL or an object with an id (W3C Verifiable
+    Credentials Data Model v2.0). A document without issuer makes no issuer claim, so there is nothing to
+    compare.
+
+    :param doc: Document secured by the proof
+    :param identity_doc: DID or Controlled Identifier Document of the proof's controller
+    :return: Error message if the issuer differs from the identity document id, None otherwise
+    """
+    if "issuer" not in doc:
+        return None
+    issuer = doc["issuer"]
+    issuer_id = issuer.get("id") if isinstance(issuer, dict) else issuer
+    doc_id = identity_doc.get("id")
+    if issuer_id != doc_id:
+        return f"issuer {issuer_id} does not match identity document {doc_id}"
+    return None
+
+
 def _retrieve_verification_method(vm_ref, identity_doc, relationship, at_time):
     # type: (object, dict, str, datetime) -> dict
     """
@@ -428,6 +473,9 @@ def _retrieve_verification_method(vm_ref, identity_doc, relationship, at_time):
     doc_id = identity_doc.get("id")
     if vm_ref.split("#")[0] != doc_id:
         raise ValueError(f"verificationMethod {vm_ref} does not belong to identity document {doc_id}")
+    # An empty id identifies no controller, also when the verificationMethod repeats it
+    if not doc_id:
+        raise ValueError("identity document id is empty")
 
     vm = _resolve_fragment(identity_doc, vm_ref, doc_id)
     if vm is None:
