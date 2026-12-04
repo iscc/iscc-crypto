@@ -224,12 +224,8 @@ def key_from_platform():
         with open(keypair_file) as f:
             data = json.load(f)
 
-        return KeyPair(
-            public_key=data["public_key"],
-            secret_key=data["secret_key"],
-            controller=data.get("controller"),
-            key_id=data.get("key_id"),
-        )
+        # The public key is derived from the secret key, so a stored public_key cannot end up in a signature
+        return key_from_secret(data["secret_key"], controller=data.get("controller"), key_id=data.get("key_id"))
     except Exception as e:
         raise ValueError(f"Invalid keypair file: {e}")
 
@@ -266,6 +262,23 @@ def seckey_encode(secret_key):
     return "z" + base58.b58encode(prefixed_secret).decode("utf-8")
 
 
+def b58decode_strict(value):
+    # type: (str) -> bytes
+    """
+    Decode a base58-btc string that has exactly one spelling.
+
+    The base58 package ignores trailing whitespace. Rejecting it keeps the encoding of a key or signature
+    unique, so that a value cannot verify under several spellings.
+
+    :param value: Base58-btc encoded string without multibase prefix
+    :return: Decoded bytes
+    :raises ValueError: If the string has trailing whitespace or characters outside the base58-btc alphabet
+    """
+    if value != value.rstrip():
+        raise ValueError("Invalid base58 encoding - trailing whitespace")
+    return base58.b58decode(value)
+
+
 def pubkey_decode(encoded_key):
     # type: (str) -> ed25519.Ed25519PublicKey
     """
@@ -278,7 +291,7 @@ def pubkey_decode(encoded_key):
     if not encoded_key.startswith("z"):
         raise ValueError("Invalid key format - must start with 'z'")
 
-    raw_key = base58.b58decode(encoded_key[1:])
+    raw_key = b58decode_strict(encoded_key[1:])
     if not raw_key.startswith(PREFIX_PUBLIC_KEY):
         raise ValueError("Invalid public key prefix")
     try:
@@ -319,7 +332,7 @@ def pubkey_from_proof(doc):
         raise ValueError("Public key must start with z (base58btc multibase prefix)")
 
     try:
-        pubkey_bytes = base58.b58decode(pubkey_part[1:])
+        pubkey_bytes = b58decode_strict(pubkey_part[1:])
     except Exception as e:
         raise ValueError(f"Invalid base58 encoding: {e}")
 
