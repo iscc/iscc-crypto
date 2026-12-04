@@ -1,10 +1,23 @@
 """Full test coverage for the iscc_crypto.resolve module."""
 
 import asyncio
+import json
+import ssl
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
+from threading import Thread
 
+import niquests
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+from cryptography.x509.oid import NameOID
 
 from iscc_crypto.resolve import (
+    MAX_REDIRECTS,
     NetworkError,
     NiquestsHttpClient,
     ResolutionError,
@@ -182,6 +195,15 @@ async def test_resolve_async_unsupported_scheme():
     """Test resolve_async raises ResolutionError for unsupported schemes."""
     with pytest.raises(ResolutionError, match="Unsupported URI scheme"):
         await resolve_async("ftp://example.com/file")
+
+
+@pytest.mark.asyncio
+async def test_resolve_async_plain_http_rejected():
+    """Test resolve_async does not fetch identity documents over plain HTTP."""
+    url = "http://example.com/identity"
+    client = MockHttpClient({url: {"id": url}})
+    with pytest.raises(ResolutionError, match="Unsupported URI scheme: http://example.com/identity"):
+        await resolve_async(url, client)
 
 
 @pytest.mark.asyncio
@@ -643,59 +665,180 @@ async def test_resolve_did_web_network_error_with_mock():
         await resolve_did_web("did:web:example.com", mock_client)
 
 
+class RecordingHandler(BaseHTTPRequestHandler):
+    """Handler of the local test servers: records each request path and answers from its server's routes."""
+
+    def log_message(self, format, *args):
+        # type: (str, object) -> None
+        """Keep request logging out of the test output."""
+
+    def do_GET(self):
+        # type: () -> None
+        """Record the request, then redirect it, fail it or echo it as JSON."""
+        self.server.seen.append(self.path)
+        location = self.server.redirects.get(self.path)
+        if location is not None:
+            self.send_response(302)
+            self.send_header("Set-Cookie", "route=abc; Path=/")
+            self.send_header("Location", location)
+            self.end_headers()
+        elif self.path == "/missing":
+            self.send_error(404)
+        else:
+            echo = json.dumps({"path": self.path, "cookie": self.headers.get("Cookie")}).encode()
+            body = b"not json" if self.path == "/not-json" else echo
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+
+def start_server(context=None):
+    # type: (ssl.SSLContext | None) -> ThreadingHTTPServer
+    """Start a recording server on a free local port, with TLS if a context is given."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingHandler)
+    server.seen, server.redirects = [], {}
+    if context:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    return server
+
+
+@pytest.fixture(scope="module")
+def tls_cert(tmp_path_factory):
+    # type: (pytest.TempPathFactory) -> Path
+    """PEM file with a throwaway self-signed certificate and its key for 127.0.0.1."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    path = tmp_path_factory.mktemp("tls") / "cert.pem"
+    key_pem = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+    path.write_bytes(cert.public_bytes(Encoding.PEM) + key_pem)
+    return path
+
+
+@pytest.fixture
+def servers(tls_cert, monkeypatch):
+    # type: (Path, pytest.MonkeyPatch) -> Iterator[tuple[ThreadingHTTPServer, ThreadingHTTPServer]]
+    """A local HTTPS server whose certificate the HTTP client trusts and a local plain HTTP server."""
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tls_cert))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tls_cert)
+    started = start_server(context), start_server()
+    yield started
+    for server in started:
+        server.shutdown()
+        server.server_close()
+
+
+def local_url(server, path):
+    # type: (ThreadingHTTPServer, str) -> str
+    """URL of a path on a local test server."""
+    scheme = "https" if isinstance(server.socket, ssl.SSLSocket) else "http"
+    return f"{scheme}://127.0.0.1:{server.server_port}{path}"
+
+
 @pytest.mark.asyncio
-async def test_niquests_http_client_json_decode_error():
-    """Test NiquestsHttpClient propagates JSON decode errors."""
-    import niquests
-
-    from iscc_crypto.resolve import NiquestsHttpClient
-
-    client = NiquestsHttpClient()
-
-    # Mock niquests to raise JSONDecodeError
-    original_aget = niquests.aget
-
-    class MockResponse:
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            raise niquests.JSONDecodeError("Invalid JSON", "", 0)
-
-    async def mock_aget(url, **kwargs):
-        return MockResponse()
-
-    niquests.aget = mock_aget
-
-    try:
-        with pytest.raises(ResolutionError, match="Invalid JSON response"):
-            await client.get_json("https://example.com/test.json")
-    finally:
-        niquests.aget = original_aget
+async def test_niquests_http_client_json_decode_error(servers):
+    """A response that is not JSON is a resolution error."""
+    https, _ = servers
+    with pytest.raises(ResolutionError, match="Invalid JSON response"):
+        await NiquestsHttpClient().get_json(local_url(https, "/not-json"))
 
 
 @pytest.mark.asyncio
-async def test_niquests_http_client_request_error():
-    """Test NiquestsHttpClient propagates request errors."""
-    import niquests
+async def test_niquests_http_client_request_error(servers):
+    """An HTTP error status propagates as a request error."""
+    https, _ = servers
+    with pytest.raises(niquests.RequestException):
+        await NiquestsHttpClient().get_json(local_url(https, "/missing"))
 
-    from iscc_crypto.resolve import NiquestsHttpClient
 
-    client = NiquestsHttpClient()
+@pytest.mark.asyncio
+async def test_niquests_http_client_rejects_plain_http_url(servers):
+    """The client refuses a plain HTTP URL without sending a request."""
+    _, plain = servers
+    with pytest.raises(ResolutionError, match="Refusing to fetch a URL that is not HTTPS: http://127.0.0.1"):
+        await NiquestsHttpClient().get_json(local_url(plain, "/doc"))
+    assert plain.seen == []
 
-    # Mock niquests to raise RequestException
-    original_aget = niquests.aget
 
-    async def mock_aget(url, **kwargs):
-        raise niquests.RequestException("Network error")
+@pytest.mark.asyncio
+async def test_niquests_http_client_follows_https_redirects(servers):
+    """Redirects to HTTPS URLs are followed, for absolute and for relative locations."""
+    https, _ = servers
+    https.redirects = {"/start": local_url(https, "/relative"), "/relative": "/doc"}
+    document = await NiquestsHttpClient().get_json(local_url(https, "/start"))
+    assert document["path"] == "/doc"
+    assert https.seen == ["/start", "/relative", "/doc"]
 
-    niquests.aget = mock_aget
 
-    try:
-        with pytest.raises(niquests.RequestException):
-            await client.get_json("https://example.com/different-url.json")
-    finally:
-        niquests.aget = original_aget
+@pytest.mark.asyncio
+async def test_niquests_http_client_keeps_cookies_across_redirects(servers):
+    """A cookie set by a redirect is sent to the redirect target."""
+    https, _ = servers
+    https.redirects = {"/start": "/doc"}
+    document = await NiquestsHttpClient().get_json(local_url(https, "/start"))
+    assert document == {"path": "/doc", "cookie": "route=abc"}
+
+
+@pytest.mark.asyncio
+async def test_niquests_http_client_follows_non_ascii_redirect(servers):
+    """A location sent as raw UTF-8 leads to the path the server meant."""
+    https, _ = servers
+    https.redirects = {"/start": "/café/doc".encode().decode("latin-1")}
+    document = await NiquestsHttpClient().get_json(local_url(https, "/start"))
+    assert document["path"] == "/caf%C3%A9/doc"
+
+
+@pytest.mark.asyncio
+async def test_niquests_http_client_rejects_redirect_to_plain_http(servers):
+    """A redirect to a plain HTTP URL fails resolution and the plain HTTP URL is never fetched."""
+    https, plain = servers
+    https.redirects = {"/.well-known/did.json": local_url(plain, "/did.json")}
+    with pytest.raises(NetworkError, match=f"not HTTPS: {local_url(plain, '/did.json')}"):
+        await resolve_async(f"did:web:127.0.0.1%3A{https.server_port}")
+    assert https.seen == ["/.well-known/did.json"]
+    assert plain.seen == []
+
+
+@pytest.mark.asyncio
+async def test_niquests_http_client_limits_redirects(servers):
+    """A redirect chain longer than the limit is abandoned."""
+    https, _ = servers
+    https.redirects = {"/loop": "/loop"}
+    with pytest.raises(ResolutionError, match="Too many redirects"):
+        await NiquestsHttpClient().get_json(local_url(https, "/loop"))
+    assert len(https.seen) == MAX_REDIRECTS + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.network
+async def test_niquests_http_client_rejects_live_redirect_to_plain_http():
+    """A live HTTPS endpoint that redirects to plain HTTP is rejected."""
+    url = "https://httpbin.org/redirect-to?url=http%3A%2F%2Fhttpbin.org%2Fjson"
+    with pytest.raises(ResolutionError, match="not HTTPS: http://httpbin.org/json"):
+        await NiquestsHttpClient().get_json(url)
+
+
+@pytest.mark.asyncio
+@pytest.mark.network
+async def test_niquests_http_client_follows_live_https_redirect():
+    """A live HTTPS endpoint that redirects to another HTTPS URL is followed."""
+    url = "https://httpbin.org/redirect-to?url=https%3A%2F%2Fhttpbin.org%2Fjson"
+    assert "slideshow" in await NiquestsHttpClient().get_json(url)
 
 
 @pytest.mark.asyncio

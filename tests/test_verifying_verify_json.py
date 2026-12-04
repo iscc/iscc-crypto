@@ -211,7 +211,7 @@ def test_verify_json_with_identity_doc_wrong_controller():
     assert result.is_valid is False
     assert result.signature_valid is True
     assert result.identity_verified is False
-    assert "Key not authorized by controller" in result.message
+    assert "identity document id did:example:different does not match controller" in result.message
 
 
 def test_verify_json_with_identity_doc_wrong_pubkey():
@@ -422,28 +422,33 @@ def test_verify_json_identity_verification_exception_raises():
             verify_json(signed, identity_doc, raise_on_error=True)
 
 
-def test_verify_identity_missing_fields():
-    """Test _verify_identity with missing pubkey or controller."""
-    from iscc_crypto.verifying import _verify_identity
+def test_signature_constraint_error():
+    """Test the IEP-0019 format constraints on the signature object."""
+    from iscc_crypto.verifying import _signature_constraint_error
 
-    identity_doc = {
-        "verificationMethod": [
-            {
-                "id": "did:example:123456789abcdefghi#key-1",
-                "type": "Multikey",
-                "controller": "did:example:123456789abcdefghi",
-                "publicKeyMultibase": "z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-            }
-        ],
-    }
+    base = {"version": "ISCC-SIG v1.0", "proof": "zsig"}
+    assert _signature_constraint_error(base) is None
+    assert _signature_constraint_error({**base, "pubkey": "zkey"}) is None
+    assert _signature_constraint_error({**base, "pubkey": "zkey", "controller": "did:web:example.com"}) is None
+    assert (
+        _signature_constraint_error({**base, "pubkey": "zkey", "controller": "did:web:x", "keyid": "k"}) is None
+    )
 
-    # Missing pubkey
-    sig_obj_no_pubkey = {"controller": "did:example:123456789abcdefghi"}
-    assert _verify_identity(sig_obj_no_pubkey, identity_doc) is False
+    # Constraint 3: controller requires pubkey
+    error = _signature_constraint_error({**base, "controller": "did:web:example.com"})
+    assert error.startswith("Signature has controller but no pubkey")
 
-    # Missing controller
-    sig_obj_no_controller = {"pubkey": "z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"}
-    assert _verify_identity(sig_obj_no_controller, identity_doc) is False
+    # Constraint 4: keyid requires controller
+    assert (
+        _signature_constraint_error({**base, "pubkey": "zkey", "keyid": "k"})
+        == "Signature has keyid but no controller"
+    )
+
+    # Constraint 5: no other members
+    assert (
+        _signature_constraint_error({**base, "created": "now", "alg": "x"})
+        == "Invalid signature members: alg, created"
+    )
 
 
 def test_verify_json_proof_only_with_external_key(test_keypair):

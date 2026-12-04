@@ -190,3 +190,15 @@ def test_sign_json_sigtype_auto_without_controller():
     assert "controller" not in signed["signature"]
     assert "keyid" not in signed["signature"]
     assert signed["signature"]["proof"].startswith("z")
+
+
+@pytest.mark.parametrize(
+    "metadata, member",
+    [({"controller": 7}, "controller"), ({"controller": "did:web:example.com", "key_id": 5}, "keyid")],
+)
+def test_sign_json_rejects_keypair_metadata_that_is_not_a_string(metadata, member):
+    # type: (dict, str) -> None
+    """sign_json produces no signature object that verify_json rejects for its member types."""
+    keypair = key_generate(**metadata)
+    with pytest.raises(ValueError, match=f"Signature members must be strings: {member}"):
+        sign_json({"test": "value"}, keypair)

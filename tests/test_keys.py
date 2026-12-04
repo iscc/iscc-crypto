@@ -167,6 +167,23 @@ def test_key_from_platform_success(tmp_path, monkeypatch):
     assert loaded.key_id == keypair_data["key_id"]
 
 
+def test_key_from_platform_derives_public_key(tmp_path, monkeypatch):
+    # type: (object, object) -> None
+    """A stored public key is not trusted: the loaded keypair carries the key derived from the secret key."""
+    import json
+
+    import platformdirs
+
+    kp = key_generate()
+    keypair_data = {"public_key": kp.public_key + "\n", "secret_key": kp.secret_key}
+    (tmp_path / "keypair.json").write_text(json.dumps(keypair_data))
+    monkeypatch.setattr(platformdirs, "user_data_dir", lambda x: str(tmp_path))
+
+    loaded = key_from_platform()
+    assert loaded.public_key == kp.public_key
+    assert loaded.secret_key == kp.secret_key
+
+
 def test_key_from_platform_invalid_json(tmp_path, monkeypatch):
     # type: (object, object) -> None
     """Test error handling for invalid JSON in platform directory."""
@@ -273,6 +290,10 @@ def test_pubkey_decode():
     with pytest.raises(ValueError, match="Invalid character '!'"):
         pubkey_decode("z!!!!")
 
+    # Test trailing whitespace, which the base58 package would ignore
+    with pytest.raises(ValueError, match="trailing whitespace"):
+        pubkey_decode(kp.public_key + "\n")
+
     # Test invalid key prefix
     invalid_bytes = b"wrong" + b"\x00" * 32
     invalid_key = "z" + base58.b58encode(invalid_bytes).decode()
@@ -344,6 +365,17 @@ def test_pubkey_from_doc_invalid():
                 "proof": {
                     "type": "DataIntegrityProof",
                     "verificationMethod": "did:key:z!!!invalid!!!",
+                }
+            }
+        )
+
+    # Test trailing whitespace, which the base58 package would ignore
+    with pytest.raises(ValueError, match="trailing whitespace"):
+        pubkey_from_proof(
+            {
+                "proof": {
+                    "type": "DataIntegrityProof",
+                    "verificationMethod": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK ",
                 }
             }
         )

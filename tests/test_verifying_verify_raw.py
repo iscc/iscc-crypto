@@ -61,6 +61,16 @@ def test_verify_raw_invalid_signature_format(keypair):
         verify_raw(payload, invalid_sig, pubkey)
 
 
+@pytest.mark.parametrize("suffix", ["\n", " ", "\u00a0"])
+def test_verify_raw_signature_with_trailing_whitespace(keypair, suffix):
+    # type: (tuple, str) -> None
+    """Test a valid signature is rejected when whitespace is appended to its encoding"""
+    payload, signature, pubkey = keypair
+    result = verify_raw(payload, signature + suffix, pubkey, raise_on_error=False)
+    assert result.signature_valid is False
+    assert result.message == "Invalid base58 signature encoding"
+
+
 def test_verify_raw_empty_payload(keypair):
     # type: (tuple) -> None
     """Test verification with empty payload"""

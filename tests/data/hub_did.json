@@ -1,0 +1,23 @@
+{
+  "id": "did:web:iscc.id",
+  "verificationMethod": [
+    {
+      "id": "did:web:iscc.id#z6MkeVVrr1dmNL4VsAWuP4tK1QAbi9AeAghVfkiHqGYdmsFX",
+      "type": "Multikey",
+      "controller": "did:web:iscc.id",
+      "publicKeyMultibase": "z6MkeVVrr1dmNL4VsAWuP4tK1QAbi9AeAghVfkiHqGYdmsFX"
+    }
+  ],
+  "authentication": [
+    "did:web:iscc.id#z6MkeVVrr1dmNL4VsAWuP4tK1QAbi9AeAghVfkiHqGYdmsFX"
+  ],
+  "assertionMethod": [
+    "did:web:iscc.id#z6MkeVVrr1dmNL4VsAWuP4tK1QAbi9AeAghVfkiHqGYdmsFX"
+  ],
+  "capabilityDelegation": [
+    "did:web:iscc.id#z6MkeVVrr1dmNL4VsAWuP4tK1QAbi9AeAghVfkiHqGYdmsFX"
+  ],
+  "capabilityInvocation": [
+    "did:web:iscc.id#z6MkeVVrr1dmNL4VsAWuP4tK1QAbi9AeAghVfkiHqGYdmsFX"
+  ]
+}

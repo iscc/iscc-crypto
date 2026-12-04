@@ -158,6 +158,9 @@ Output:
 ✅ Overall verification: PASSED
 ```
 
+A signature that names a controller passes only if the controller's identity document can be resolved and lists
+the signing key.
+
 Skip identity resolution (verify signature only):
 
 ```bash
@@ -254,6 +257,9 @@ iscc-crypto keygen example.com > did.json 2> keypair-info.txt
 | `verify`            | Verify signed JSON         | `--skip-identity`         |
 | `validate-identity` | Validate DID document      | `<identifier>`            |
 | `info`              | Show current identity      | —                         |
+
+Every command exits with status 0 on success and with a non-zero status on failure, so scripts and CI steps can
+rely on the result. Failure messages are written to stderr.
 
 ## Troubleshooting
 
