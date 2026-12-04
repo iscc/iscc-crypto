@@ -7,7 +7,7 @@ services that are associated with the subject.
 
 This module supports the following URI schemes for resolving CID & DID documents:
 
-- **HTTP/HTTPS URLs**: Direct document fetching
+- **HTTPS URLs**: Direct document fetching
 - **did:key**: Ed25519 Multikey-based DID document generation
 - **did:web**: Web-based DID resolution via HTTPS transformation
 
@@ -48,21 +48,38 @@ class HttpClient(Protocol):
         ...
 
 
+MAX_REDIRECTS = 5
+
+
 class NiquestsHttpClient:
-    """Real HTTP client using niquests."""
+    """Real HTTP client using niquests that fetches over HTTPS only."""
 
     async def get_json(self, url):
         # type: (str) -> dict
-        """Fetch JSON from URL using niquests.
+        """Fetch JSON from an HTTPS URL using niquests.
 
-        :param url: The URL to fetch JSON from
+        Redirects are followed to HTTPS URLs only. Every URL is checked before it is fetched, so the document
+        is authenticated on each hop and no request is sent over plain HTTP. One session serves the whole
+        redirect chain, so cookies set along the way reach the following requests, and niquests determines
+        each redirect target.
+
+        :param url: The HTTPS URL to fetch JSON from
         :return: Parsed JSON response as dictionary
-        :raises ResolutionError: If JSON parsing fails
+        :raises ResolutionError: If a URL is not HTTPS, the redirect limit is exceeded or JSON parsing fails
         """
         try:
-            response = await niquests.aget(url, timeout=(5, 10), headers={"User-Agent": "iscc-notary"})
-            response.raise_for_status()
-            return response.json()
+            async with niquests.AsyncSession() as session:
+                for _ in range(MAX_REDIRECTS + 1):
+                    if not url.startswith("https://"):
+                        raise ResolutionError(f"Refusing to fetch a URL that is not HTTPS: {url}")
+                    response = await session.get(
+                        url, timeout=(5, 10), headers={"User-Agent": "iscc-notary"}, allow_redirects=False
+                    )
+                    if response.next is None:
+                        response.raise_for_status()
+                        return response.json()
+                    url = response.next.url
+            raise ResolutionError(f"Too many redirects, stopped before fetching {url}")
         except niquests.JSONDecodeError as e:
             raise ResolutionError(f"Invalid JSON response from {url}: {e}")
         except Exception:
@@ -73,7 +90,7 @@ def resolve(uri, http_client=None):
     # type: (str, HttpClient | None) -> dict
     """Resolve a URI to a CID or DID document (wraps async function).
 
-    :param uri: The URI to resolve (HTTP(S), did:key, or did:web)
+    :param uri: The URI to resolve (HTTPS URL, did:key, or did:web)
     :param http_client: Optional HTTP client for dependency injection
     :return: Resolved CID or DID document
     :raises ResolutionError: If called from async context or resolution fails
@@ -90,7 +107,7 @@ async def resolve_async(uri, http_client=None):
     # type: (str, HttpClient | None) -> dict
     """Resolve a URI to a CID or DID document asynchronously.
 
-    :param uri: The URI to resolve (HTTP(S), did:key, or did:web)
+    :param uri: The URI to resolve (HTTPS URL, did:key, or did:web)
     :param http_client: Optional HTTP client for dependency injection
     :return: Resolved CID or DID document
     :raises ResolutionError: If URI scheme is unsupported
@@ -98,8 +115,8 @@ async def resolve_async(uri, http_client=None):
     if http_client is None:
         http_client = NiquestsHttpClient()
 
-    # Route to the appropriate resolver
-    if uri.startswith(("http://", "https://")):
+    # Route to the appropriate resolver (plain HTTP URLs are not accepted)
+    if uri.startswith("https://"):
         return await resolve_url(uri, http_client)
     elif uri.startswith("did:key:"):
         return await resolve_did_key(uri)
