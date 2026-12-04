@@ -3,9 +3,12 @@
 import json
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from iscc_crypto.cli import get_config_dir, main
+from iscc_crypto.keys import key_generate
+from iscc_crypto.signing import SigType, sign_json
 
 
 def test_main_help():
@@ -33,7 +36,7 @@ def test_info_no_identity():
 
         try:
             result = runner.invoke(main, ["info"])
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "No identity found" in result.output
         finally:
             iscc_crypto.cli.get_config_dir = original_get_config_dir
@@ -129,7 +132,7 @@ def test_verify_invalid_identifier():
     runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
     result = runner.invoke(main, ["validate-identity", "invalid-identifier"])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert "Validation failed" in result.output
 
 
@@ -242,8 +245,34 @@ def test_info_with_invalid_keypair():
 
             result = runner.invoke(main, ["info"])
 
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "Error reading identity" in result.output
+
+        finally:
+            iscc_crypto.cli.get_config_dir = original_get_config_dir
+
+
+@pytest.mark.parametrize("stored", [{}, {"public_key": "z6MkpFpVngrAUTSY6PagXa1x27qZqgdmmy3ZNWSBgyFSvBSx"}])
+def test_info_shows_public_key_derived_from_secret_key(stored):
+    # type: (dict) -> None
+    """Test info command shows the public key that signatures carry, not a missing or stale stored one."""
+    runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
+
+    with runner.isolated_filesystem():
+        # Mock get_config_dir to return current directory
+        import iscc_crypto.cli
+
+        original_get_config_dir = iscc_crypto.cli.get_config_dir
+        iscc_crypto.cli.get_config_dir = lambda: Path(".")
+
+        try:
+            keypair = key_generate()
+            Path("keypair.json").write_text(json.dumps({**stored, "secret_key": keypair.secret_key}))
+
+            result = runner.invoke(main, ["info"])
+
+            assert result.exit_code == 0
+            assert f"Public key: {keypair.public_key}" in result.output
 
         finally:
             iscc_crypto.cli.get_config_dir = original_get_config_dir
@@ -255,7 +284,7 @@ def test_verify_network_error():
     runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
     result = runner.invoke(main, ["validate-identity", "did:web:nonexistent.example"])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert "Validation failed" in result.output
 
 
@@ -324,7 +353,7 @@ def test_verify_invalid_format_mock():
     try:
         result = runner.invoke(main, ["validate-identity", "did:web:example.com"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Validation failed" in result.output
 
     finally:
@@ -333,12 +362,22 @@ def test_verify_invalid_format_mock():
 
 def test_verify_http_url():
     # type: () -> None
-    """Test validate-identity command with HTTP URL."""
+    """Test validate-identity command with HTTPS URL."""
     runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
     result = runner.invoke(main, ["validate-identity", "https://example.com/.well-known/did.json"])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert "Validation failed" in result.output  # Will fail due to network error
+
+
+def test_validate_identity_plain_http_url():
+    # type: () -> None
+    """Test validate-identity command rejects a plain HTTP URL without fetching it."""
+    runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
+    result = runner.invoke(main, ["validate-identity", "http://example.com/.well-known/did.json"])
+
+    assert result.exit_code == 1
+    assert "Validation failed: Unsupported URI scheme" in result.output
 
 
 def test_save_files_chmod_oserror():
@@ -495,6 +534,25 @@ def test_keygen_with_protocol_in_domain():
     assert "# Publish to: https://example.com/.well-known/did.json" in result.output
 
 
+@pytest.mark.parametrize("domain", ["", "/", "https://"])
+def test_keygen_with_empty_domain(domain):
+    # type: (str) -> None
+    """Test keygen command reports a domain argument without a domain name and emits no key material."""
+    runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
+    result = runner.invoke(main, ["keygen", domain])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert result.stdout == ""
+    assert result.stderr.strip() == "❌ Invalid domain: expected a domain name such as example.com"
+
+
+def test_failure_returns_exit_status_in_non_standalone_mode():
+    # type: () -> None
+    """A failing command hands its exit status to an embedding caller instead of exiting the process."""
+    assert main(["validate-identity", "invalid-identifier"], standalone_mode=False) == 1
+
+
 def test_keygen_with_individual_identity():
     # type: () -> None
     """Test keygen command with individual identity path."""
@@ -604,7 +662,7 @@ def test_sign_no_identity():
 
             result = runner.invoke(main, ["sign", "test.json"])
 
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "No identity configured" in result.output
             assert not Path("test.signed.json").exists()
 
@@ -721,9 +779,50 @@ def test_sign_invalid_json():
             # Try to sign
             result = runner.invoke(main, ["sign", "invalid.json"])
 
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "Invalid JSON file" in result.output
             assert not Path("invalid.signed.json").exists()
+
+            # A JSON value that is not an object cannot carry a signature
+            with open("list.json", "w") as f:
+                json.dump(["data"], f)
+
+            result = runner.invoke(main, ["sign", "list.json"])
+
+            assert result.exit_code == 1
+            assert "JSON file must contain a JSON object" in result.output
+            assert not Path("list.signed.json").exists()
+
+        finally:
+            iscc_crypto.cli.get_config_dir = original_get_config_dir
+
+
+def test_sign_with_key_id_that_is_not_a_string():
+    # type: () -> None
+    """Test sign command writes no file that its own verify command rejects."""
+    runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
+
+    with runner.isolated_filesystem():
+        # Mock get_config_dir to return current directory
+        import iscc_crypto.cli
+
+        original_get_config_dir = iscc_crypto.cli.get_config_dir
+        iscc_crypto.cli.get_config_dir = lambda: Path(".")
+
+        try:
+            keypair_data = {
+                "secret_key": key_generate().secret_key,
+                "controller": "did:web:example.com",
+                "key_id": 5,
+            }
+            Path("keypair.json").write_text(json.dumps(keypair_data))
+            Path("test.json").write_text(json.dumps({"test": "data"}))
+
+            result = runner.invoke(main, ["sign", "test.json"])
+
+            assert result.exit_code == 1
+            assert "Signing failed: Signature members must be strings: keyid" in result.output
+            assert not Path("test.signed.json").exists()
 
         finally:
             iscc_crypto.cli.get_config_dir = original_get_config_dir
@@ -808,7 +907,7 @@ def test_sign_already_signed():
             # Try to sign
             result = runner.invoke(main, ["sign", "signed.json"])
 
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "Signing failed" in result.output
             assert "Input must not contain a 'signature' field" in result.output
 
@@ -884,7 +983,7 @@ def test_sign_corrupted_keypair():
             # Try to sign with corrupted keypair
             result = runner.invoke(main, ["sign", "test.json"])
 
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "No identity configured" in result.output
 
         finally:
@@ -920,7 +1019,7 @@ def test_load_keypair_with_missing_secret_key():
             # Try to sign with incomplete keypair
             result = runner.invoke(main, ["sign", "test.json"])
 
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "No identity configured" in result.output
 
         finally:
@@ -1045,8 +1144,47 @@ def test_verify_no_signature():
 
         result = runner.invoke(main, ["verify", "unsigned.json"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "No signature found" in result.output
+
+
+@pytest.mark.parametrize(
+    "content", ['["signature"]', '"signature"', "5", "null", '{"signature": "text"}', '{"signature": null}']
+)
+def test_verify_without_signature_object(content):
+    # type: (str) -> None
+    """Test verify command reports JSON without a signature object instead of raising an error."""
+    runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
+
+    with runner.isolated_filesystem():
+        Path("unsigned.json").write_text(content, encoding="utf-8")
+
+        result = runner.invoke(main, ["verify", "unsigned.json"])
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "No signature found" in result.output
+
+
+@pytest.mark.parametrize(
+    "member,value", [("proof", 5), ("pubkey", None), ("controller", ["did:web:example.com"])]
+)
+def test_verify_signature_member_not_a_string(member, value):
+    # type: (str, object) -> None
+    """Test verify command rejects a signature member that is not a string instead of raising an error."""
+    runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
+
+    with runner.isolated_filesystem():
+        signed_json = sign_json({"test": "data"}, key_generate())
+        signed_json["signature"][member] = value
+        with open("signed.json", "w") as f:
+            json.dump(signed_json, f)
+
+        result = runner.invoke(main, ["verify", "signed.json"])
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert f"Signature integrity: Invalid - Signature members must be strings: {member}" in result.output
 
 
 def test_verify_invalid_json_file():
@@ -1061,7 +1199,7 @@ def test_verify_invalid_json_file():
 
         result = runner.invoke(main, ["verify", "invalid.json"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Invalid JSON file" in result.output
 
 
@@ -1178,50 +1316,32 @@ def test_verify_with_controller_successful():
 
 def test_verify_with_controller_resolution_failed():
     # type: () -> None
-    """Test verify command when controller resolution fails."""
+    """Test verify command fails when the controller named by a valid signature cannot be resolved."""
     runner = CliRunner(env={"PYTHONIOENCODING": "utf-8"})
 
     with runner.isolated_filesystem():
-        # Mock get_config_dir and resolve function
-        import iscc_crypto.cli
-        from iscc_crypto.resolve import ResolutionError
+        # Any signer can name any controller - did:example has no resolver, so resolution fails offline
+        keypair = key_generate(controller="did:example:publisher", key_id="iscc")
+        signed_json = sign_json({"test": "data"}, keypair, SigType.IDENTITY_BOUND)
+        with open("signed.json", "w") as f:
+            json.dump(signed_json, f)
 
-        original_get_config_dir = iscc_crypto.cli.get_config_dir
-        original_resolve = iscc_crypto.cli.resolve
-        iscc_crypto.cli.get_config_dir = lambda: Path(".")
+        result = runner.invoke(main, ["verify", "signed.json"])
 
-        def mock_resolve(uri, http_client=None):
-            raise ResolutionError("Failed to resolve identity document")
+        assert result.exit_code == 1
+        assert "Resolving identity: did:example:publisher" in result.output
+        assert "Could not resolve identity" in result.output
+        assert "Signature integrity: Valid" in result.output
+        assert "Identity verification: Failed" in result.output
+        assert "Overall verification: FAILED" in result.output
+        assert "Overall verification: PASSED" not in result.output
 
-        iscc_crypto.cli.resolve = mock_resolve
+        # Signature integrity alone passes only on explicit request
+        result = runner.invoke(main, ["verify", "signed.json", "--skip-identity"])
 
-        try:
-            # Setup web identity and sign a file
-            result = runner.invoke(main, ["setup"], input="y\n1\nexample.com\n")
-            assert result.exit_code == 0
-
-            # Create and sign test JSON
-            test_json = {"test": "data"}
-            with open("test.json", "w") as f:
-                json.dump(test_json, f)
-
-            result = runner.invoke(main, ["sign", "test.json"])
-            assert result.exit_code == 0
-
-            # Verify the signed file - resolution will fail but signature should still be verified
-            result = runner.invoke(main, ["verify", "test.signed.json"])
-
-            assert result.exit_code == 0
-            assert "Resolving identity: did:web:example.com" in result.output
-            assert "Could not resolve identity" in result.output
-            assert "Signature integrity: Valid" in result.output
-            # Identity verification shows not performed since no doc available
-            assert "Identity verification: Not performed" in result.output
-            assert "Overall verification: PASSED" in result.output  # Passes since signature is valid
-
-        finally:
-            iscc_crypto.cli.get_config_dir = original_get_config_dir
-            iscc_crypto.cli.resolve = original_resolve
+        assert result.exit_code == 0
+        assert "Identity verification: Skipped" in result.output
+        assert "Overall verification: PASSED" in result.output
 
 
 def test_verify_skip_identity_flag():
@@ -1283,9 +1403,10 @@ def test_verify_invalid_signature():
 
         result = runner.invoke(main, ["verify", "tampered.json"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Signature integrity: Invalid" in result.output
-        assert "Overall verification: FAILED" not in result.output  # Returns early on invalid signature
+        assert "Overall verification: FAILED" not in result.output  # Exits early on invalid signature
+        assert "Verification error" not in result.output  # The exit is not reported as a second failure
 
 
 def test_verify_identity_mismatch():
@@ -1335,7 +1456,7 @@ def test_verify_identity_mismatch():
             # Verify - should fail identity verification
             result = runner.invoke(main, ["verify", "signed.json"])
 
-            assert result.exit_code == 0
+            assert result.exit_code == 1
             assert "Signature integrity: Valid" in result.output
             assert "Identity verification: Invalid" in result.output
             assert "Overall verification: FAILED" in result.output

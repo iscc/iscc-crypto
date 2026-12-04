@@ -3,6 +3,7 @@
 import json
 import stat
 from pathlib import Path
+from typing import NoReturn  # noqa: F401
 
 import click
 import platformdirs
@@ -96,6 +97,13 @@ Secret key: {keypair.secret_key}
 
     with open(backup_file, "w", encoding="utf-8") as f:
         f.write(backup_text)
+
+
+def fail(message):
+    # type: (str) -> NoReturn
+    """Print a failure message to stderr and exit with a non-zero status."""
+    click.echo(message, err=True)
+    raise click.exceptions.Exit(1)
 
 
 @click.group(invoke_without_command=True, context_settings={"help_option_names": ["-h", "--help"]})
@@ -215,7 +223,7 @@ def validate_identity(identifier):
                     click.echo(f"   Public key: {key[:20]}...")
 
     except Exception as e:
-        click.echo(f"❌ Validation failed: {e}")
+        fail(f"❌ Validation failed: {e}")
 
 
 @main.command()
@@ -233,10 +241,12 @@ def keygen(domain, key_id):
       iscc-crypto keygen -k mykey example.com     # With custom key ID
     """
 
-    # Generate keypair
-    if domain:
+    # Generate keypair (an empty domain argument is an invalid domain, not a request for a standalone keypair)
+    if domain is not None:
         # Clean up domain (remove protocol, trailing slashes)
         domain = domain.replace("https://", "").replace("http://", "").rstrip("/")
+        if not domain:
+            fail("❌ Invalid domain: expected a domain name such as example.com")
 
         # Convert path separators to did:web format (: instead of /)
         # example.com/alice becomes did:web:example.com:alice
@@ -285,23 +295,26 @@ def sign(json_file, type):
     """Sign a JSON file with your configured identity.
 
     The signed file will be saved as <filename>.signed.json in the same directory.
+
+    Exits with status 0 if the file was signed and with a non-zero status otherwise.
     """
     # Check if identity exists
     keypair = load_keypair()
     if not keypair:
-        click.echo("❌ No identity configured. Run 'iscc-crypto setup' first.")
-        return
+        fail("❌ No identity configured. Run 'iscc-crypto setup' first.")
 
     # Load the JSON file
     try:
         with open(json_file, "r", encoding="utf-8") as f:
             data = json.load(f)
     except json.JSONDecodeError as e:
-        click.echo(f"❌ Invalid JSON file: {e}")
-        return
+        fail(f"❌ Invalid JSON file: {e}")
     except Exception as e:  # pragma: no cover
-        click.echo(f"❌ Error reading file: {e}")
-        return
+        fail(f"❌ Error reading file: {e}")
+
+    # A signature is a member of a JSON object
+    if not isinstance(data, dict):
+        fail("❌ JSON file must contain a JSON object")
 
     # Map string type to SigType enum
     sigtype_map = {
@@ -316,11 +329,9 @@ def sign(json_file, type):
     try:
         signed_data = sign_json(data, keypair, sigtype)
     except ValueError as e:
-        click.echo(f"❌ Signing failed: {e}")
-        return
+        fail(f"❌ Signing failed: {e}")
     except Exception as e:  # pragma: no cover
-        click.echo(f"❌ Unexpected error during signing: {e}")
-        return
+        fail(f"❌ Unexpected error during signing: {e}")
 
     # Create output filename
     output_file = json_file.parent / f"{json_file.stem}.signed.json"
@@ -341,8 +352,7 @@ def sign(json_file, type):
             click.echo(f"   Signature: {sig['proof'][:20]}...")
 
     except Exception as e:  # pragma: no cover
-        click.echo(f"❌ Error saving signed file: {e}")
-        return
+        fail(f"❌ Error saving signed file: {e}")
 
 
 @main.command()
@@ -357,79 +367,76 @@ def verify(json_file, skip_identity):
     """Verify a signed JSON file.
 
     Performs both integrity verification (signature check) and identity verification
-    (resolves and validates the controller's identity document if present).
+    (resolves and validates the controller's identity document if present). A signature
+    that names a controller passes only if that identity is verified, unless
+    --skip-identity limits the check to signature integrity.
+
+    Exits with status 0 if verification passes and with a non-zero status otherwise.
     """
     # Load the JSON file
     try:
         with open(json_file, "r", encoding="utf-8") as f:
             data = json.load(f)
     except json.JSONDecodeError as e:
-        click.echo(f"❌ Invalid JSON file: {e}")
-        return
+        fail(f"❌ Invalid JSON file: {e}")
     except Exception as e:  # pragma: no cover
-        click.echo(f"❌ Error reading file: {e}")
-        return
+        fail(f"❌ Error reading file: {e}")
 
-    # Check if file has a signature
-    if "signature" not in data:
-        click.echo("❌ No signature found in JSON file")
-        return
+    # Check if file has a signature (a JSON object that is a member of the top-level JSON object)
+    sig = data.get("signature") if isinstance(data, dict) else None
+    if not isinstance(sig, dict):
+        fail("❌ No signature found in JSON file")
 
     # Get controller if present for identity verification
-    sig = data.get("signature", {})
     controller = sig.get("controller")
+    identity_required = controller is not None and not skip_identity
     identity_doc = None
 
-    # Resolve identity document if controller is present and identity check not skipped
-    if controller and not skip_identity:
+    # Resolve identity document if the controller identity must be verified
+    if identity_required:
         click.echo(f"🔍 Resolving identity: {controller}")
         try:
             identity_doc = resolve(controller)
             click.echo("✅ Identity document resolved")
         except Exception as e:
             click.echo(f"⚠️  Could not resolve identity: {e}")
-            # Continue with signature verification only
+            # Continue to report signature integrity; the identity stays unverified
 
     # Verify the signature with optional identity verification
     try:
         result = verify_json(data, identity_doc=identity_doc, raise_on_error=False)
-
-        # Report integrity verification result
-        if result.signature_valid:
-            click.echo("✅ Signature integrity: Valid")
-        else:
-            click.echo(f"❌ Signature integrity: Invalid - {result.message}")
-            return  # Don't continue if signature is invalid
-
-        # Report identity verification result if applicable
-        if controller:
-            if skip_identity:
-                click.echo("⏭️  Identity verification: Skipped")
-            elif result.identity_verified is None:
-                click.echo("❓ Identity verification: Not performed (no identity document)")
-            elif result.identity_verified:
-                click.echo("✅ Identity verification: Valid")
-            else:
-                click.echo(f"❌ Identity verification: Invalid - {result.message}")
-
-        # Show signature details
-        click.echo("\n📋 Signature details:")
-        if controller:
-            click.echo(f"   Controller: {controller}")
-        if "pubkey" in sig:
-            click.echo(f"   Public key: {sig['pubkey'][:20]}...")
-        if "proof" in sig:
-            click.echo(f"   Signature: {sig['proof'][:20]}...")
-
-        # Overall result
-        if result.is_valid:
-            click.echo("\n✅ Overall verification: PASSED")
-        else:
-            click.echo("\n❌ Overall verification: FAILED")
-
     except Exception as e:  # pragma: no cover
-        click.echo(f"❌ Verification error: {e}")
-        return
+        fail(f"❌ Verification error: {e}")
+
+    # Report integrity verification result
+    if not result.signature_valid:
+        fail(f"❌ Signature integrity: Invalid - {result.message}")
+    click.echo("✅ Signature integrity: Valid")
+
+    # Report identity verification result if applicable
+    if controller is not None:
+        if skip_identity:
+            click.echo("⏭️  Identity verification: Skipped")
+        elif result.identity_verified is None:
+            click.echo("❌ Identity verification: Failed - identity document not resolved")
+        elif result.identity_verified:
+            click.echo("✅ Identity verification: Valid")
+        else:
+            click.echo(f"❌ Identity verification: Invalid - {result.message}")
+
+    # Show signature details
+    click.echo("\n📋 Signature details:")
+    if controller is not None:
+        click.echo(f"   Controller: {controller}")
+    if "pubkey" in sig:
+        click.echo(f"   Public key: {sig['pubkey'][:20]}...")
+    if "proof" in sig:
+        click.echo(f"   Signature: {sig['proof'][:20]}...")
+
+    # Overall result: a named controller must be verified unless identity verification is skipped
+    if identity_required and result.identity_verified is not True:
+        fail("\n❌ Overall verification: FAILED")
+    click.echo("\n✅ Overall verification: PASSED")
 
 
 @main.command()
@@ -441,8 +448,7 @@ def info():
     identity_file = config_dir / "did.json"
 
     if not keypair_file.exists():
-        click.echo("❌ No identity found. Run 'iscc-crypto setup' first.")
-        return
+        fail("❌ No identity found. Run 'iscc-crypto setup' first.")
 
     try:
         with open(keypair_file) as f:
@@ -450,7 +456,8 @@ def info():
 
         click.echo("🔐 Your ISCC Crypto Identity")
         click.echo(f"📁 Location: {config_dir}")
-        click.echo(f"🔑 Public key: {keypair_data['public_key']}")
+        # Show the key that signatures carry, which is derived from the secret key (see load_keypair)
+        click.echo(f"🔑 Public key: {key_from_secret(keypair_data['secret_key']).public_key}")
 
         if keypair_data.get("controller"):
             click.echo(f"🌐 Controller: {keypair_data['controller']}")
@@ -464,7 +471,7 @@ def info():
                 click.echo(f"📤 Publish to: https://{domain}/.well-known/did.json")
 
     except Exception as e:
-        click.echo(f"❌ Error reading identity: {e}")
+        fail(f"❌ Error reading identity: {e}")
 
 
 if __name__ == "__main__":  # pragma: no cover
