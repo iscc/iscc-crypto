@@ -56,6 +56,9 @@ A signature object must satisfy all of the following. Verifiers reject signature
 3. If `controller` is present, `pubkey` is present
 4. If `keyid` is present, `controller` is present
 5. No members other than those listed above are present
+6. The value of each member is a JSON string (`null` does not make a member absent)
+7. `pubkey` and `proof` consist of the multibase prefix `z` followed only by characters of the base58-btc
+    alphabet (no whitespace)
 
 ## Signature Types
 
@@ -102,7 +105,11 @@ signature when the keypair has a controller and a SELF_VERIFYING signature other
 
 ## Identity Verification (Optional)
 
-When an identity document (a W3C Controlled Identifier Document or DID document) is provided:
+The identity document (a W3C Controlled Identifier Document or DID document) is obtained by dereferencing
+`signature.controller`: a `did:key` or `did:web` URI per its DID method, an HTTPS URL by fetching the document
+published there. Plain HTTP URLs are not dereferenced and redirects are followed only to HTTPS URLs.
+
+When an identity document is provided:
 
 1. Check if `signature.controller` exists
 2. Verify the identity document's `id` equals `signature.controller`
@@ -111,7 +118,7 @@ When an identity document (a W3C Controlled Identifier Document or DID document)
     - Same controller URI AND
     - Type `Multikey` with `publicKeyMultibase` as its only key material (no `publicKeyJwk`) AND
     - Same public key value (publicKeyMultibase)
-    - If `keyid` is provided: also match against verification method's id
+    - If `keyid` is provided: also match against verification method's id or the fragment of that id
     - If `keyid` is absent: the public key itself acts as the identifier
 5. Verify the matched verification method is not revoked or expired: if it has a `revoked` or `expires` property
     (see [Controlled Identifiers v1.1](https://w3c.github.io/cid/)), the timestamp must be later than the

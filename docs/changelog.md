@@ -8,7 +8,19 @@
 - Added revocation and expiry checks (CID `revoked`/`expires`) with `at_time` for historical attribution
 - Changed verify_json to enforce IEP-0019 signature constraints and the expected public key
 - Changed identity verification to require a matching identity document id and Multikey verification methods
+- Changed verify_vc with identity_doc to reject credentials whose issuer is not the identity document id
+- Changed verify_json to reject signatures that are not objects or have members that are not strings
+- Changed key and signature decoding to reject base58 values with trailing whitespace
+- Changed resolve to reject plain HTTP URLs and redirects to them (identity documents are fetched over HTTPS
+    only)
+- Changed key_from_platform and the info command to derive the public key from the secret key instead of using
+    the stored one
+- Changed sign_json to reject a keypair controller or key_id that is not a string
+- Changed CLI commands validate-identity and info to exit with a non-zero status on failure
+- Changed CLI commands to print failure messages to stderr
 - Fixed sign_json AUTO emitting keyid without controller
+- Fixed verify_json treating an empty keyid, controller or expected public key as absent
+- Fixed keygen printing a standalone secret key for an empty domain argument
 - Added support for Python 3.14 and 3.15
 - Added PyPI publishing with trusted publishing and provenance attestations
 - Added prek pre-commit hooks and workflow security checks
